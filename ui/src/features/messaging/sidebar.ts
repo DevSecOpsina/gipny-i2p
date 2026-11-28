@@ -15,6 +15,7 @@ import { SearchModal } from './search';
 import { icon } from '../../app/icons';
 import { loadAvatarChoices, onAvatarsChanged } from '../identity/avatars';
 import { getLocale } from '../localization/i18n';
+import { openBugtracker as openBugtrackerReport } from './bug-report';
 
 /** Built-in sections that can be folded, remembered per device. */
 type Section = 'groups' | 'requests' | 'contacts';
@@ -371,27 +372,7 @@ export class Sidebar extends View {
   }
 
   private openBugtracker(): void {
-    // Адрес багтрекера из gipny:v3 b32
-    const bugtrackerAddress = 'gipny:v3:AwZjN5KVFwO5s40WLLm0s2oP_EIukjZzOOlIz8lAScK21YYs7ixctfKjqWFxAsdOIaq_9Q_Zc5GpVE8MSIOZ_EeaH5UOGjm1rmMpfJD1hbL23gpP4T4TA4f0ApRPcwyKwHxuqW8jiMRP5wHiHVdZ4ilL5JrP8-DbmINqZgICOKrPBUdMdWNrBLbJJQ';
-    // Проверяем, есть ли уже контакт багтрекера
-    const contacts = this.store.contacts.get();
-    const bugtracker = contacts.find((c) => c.i2p_address === bugtrackerAddress);
-    
-    if (bugtracker) {
-      // Открываем чат с существующим контактом
-      this.store.selectChat({ kind: 'contact', id: bugtracker.id });
-    } else {
-      // Открываем модальное окно добавления контакта с предзаполненным адресом
-      this.app.openModal((close) => {
-        const modal = new AddContactModal(this.store, close);
-        // Заполняем адрес багтрекера
-        setTimeout(() => {
-          const input = modal.el.querySelector('input[type="text"]') as HTMLInputElement;
-          if (input) input.value = bugtrackerAddress;
-        }, 0);
-        return modal.el;
-      });
-    }
+    void openBugtrackerReport(this.store, this.app);
   }
 
   private search(): void {
