@@ -7,6 +7,10 @@ export function wasmStartupFailure(error: unknown): WasmStartupFailure | null {
   const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
   if (text.includes('WASM_API_UNAVAILABLE')) return 'unavailable';
   if (text.includes('WASM_INIT_FAILED')) return 'init';
+  // Any other error that names WebAssembly/WASM is still a core startup
+  // blocker on the devices that refuse the engine: route it to the actionable
+  // screen instead of letting it fall through as a raw IPC error.
+  if (/webassembly|wasm/i.test(text)) return 'unavailable';
   return null;
 }
 
