@@ -746,6 +746,13 @@ export const de = {
   "browser.passkey": "Passkey",
   "browser.passkey_added": "Passkey hinzugefügt",
   "browser.passkey_hint": "Ihr Browser und Passkey müssen PRF unterstützen. Bewahren Sie Ihr Profilpasswort zur Wiederherstellung auf.",
+  "browser.wasm_failed_title": "Der Browser konnte den geschützten Kern nicht starten",
+  "browser.wasm_failed_body": "WebAssembly ist für diese Seite nicht verfügbar, daher wurde der Rust-Kern nicht gestartet. Profil und Daten wurden nicht verändert.",
+  "browser.wasm_failed_chromium": "Cromite und Bromite: Öffnen Sie die Website-Informationen (das Schloss in der Adressleiste) → Berechtigungen → JavaScript JIT → „JIT und WebAssembly zulassen“. Oder fügen Sie diese Website unter Einstellungen → Website-Einstellungen → JavaScript JIT hinzu.",
+  "browser.wasm_failed_chrome": "Chrome und Chromium: WebAssembly ist standardmäßig aktiviert. Wenn es nicht verfügbar ist, wird die Seite in einem In-App-Browser oder WebView geöffnet, oder eine Geräterichtlinie hat JIT deaktiviert. Öffnen Sie die Adresse in einem normalen Chrome-Fenster.",
+  "browser.wasm_failed_safari": "Safari: Deaktivieren Sie den Lockdown-Modus für diese Website oder verwenden Sie einen Browser mit WebAssembly-Unterstützung.",
+  "browser.wasm_failed_detail": "Technische Ursache",
+  "browser.wasm_failed_reload": "Neu laden",
 
   "osk.keyboard": "Bildschirmtastatur",
   "osk.shift": "Umschalt",

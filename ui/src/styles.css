@@ -215,6 +215,29 @@ a:hover { text-decoration: underline; }
   letter-spacing: 0.02em;
 }
 .auth .ok { color: var(--phosphor); }
+/* WebAssembly is unavailable before any profile opens. Keep the technical
+   cause available, but lead with the browser settings that can expose it. */
+.auth .wasm-steps {
+  margin: 14px 0 0;
+  padding-left: 18px;
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.auth .wasm-steps li { margin: 0 0 8px; }
+.auth .wasm-detail {
+  margin-top: 14px;
+  color: var(--text-dim);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.auth .wasm-detail code {
+  display: block;
+  margin-top: 6px;
+  color: var(--danger);
+  white-space: pre-wrap;
+}
+.auth .wasm-reload { margin-top: 16px; }
 /* What the network is doing while the password is being typed. Dim on
    purpose: it is news about the wait, not something to act on. */
 .auth-net {

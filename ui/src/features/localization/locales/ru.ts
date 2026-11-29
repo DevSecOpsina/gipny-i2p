@@ -744,6 +744,13 @@ export const ru = {
   "browser.passkey": "Ключ доступа",
   "browser.passkey_added": "Ключ доступа добавлен",
   "browser.passkey_hint": "Браузер и ключ должны поддерживать PRF. Сохраните пароль профиля для восстановления доступа.",
+  "browser.wasm_failed_title": "Браузер не запустил защищённое ядро",
+  "browser.wasm_failed_body": "Этой странице недоступен WebAssembly, поэтому ядро на Rust не запустилось. Профиль и данные не изменены.",
+  "browser.wasm_failed_chromium": "Cromite и Bromite: откройте сведения о сайте (замок в адресной строке) → Разрешения → JavaScript JIT → «Разрешить JIT и WebAssembly». Либо добавьте этот сайт в Настройки → Настройки сайтов → JavaScript JIT.",
+  "browser.wasm_failed_chrome": "Chrome и Chromium: WebAssembly включён по умолчанию. Если он недоступен, страница открыта во встроенном браузере или WebView либо политика устройства отключила JIT. Откройте адрес в обычном Chrome.",
+  "browser.wasm_failed_safari": "Safari: отключите Lockdown Mode для этого сайта или используйте браузер с поддержкой WebAssembly.",
+  "browser.wasm_failed_detail": "Техническая причина",
+  "browser.wasm_failed_reload": "Перезагрузить",
 
   "osk.keyboard": "Экранная клавиатура",
   "osk.shift": "Shift",

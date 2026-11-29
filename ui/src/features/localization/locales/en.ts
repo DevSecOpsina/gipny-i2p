@@ -746,6 +746,13 @@ export const en = {
   "browser.passkey": "Passkey",
   "browser.passkey_added": "Passkey added",
   "browser.passkey_hint": "Your browser and passkey must support PRF. Keep your profile password for recovery.",
+  "browser.wasm_failed_title": "The browser could not start the secure core",
+  "browser.wasm_failed_body": "WebAssembly is not available to this page, so the Rust core did not start. Your profile and data were not changed.",
+  "browser.wasm_failed_chromium": "Cromite and Bromite: open the site information (the lock in the address bar) → Permissions → JavaScript JIT → “Allow JIT and WebAssembly”. Or add this site in Settings → Site settings → JavaScript JIT.",
+  "browser.wasm_failed_chrome": "Chrome and Chromium: WebAssembly is enabled by default. If it is unavailable, the page is open in an in-app browser or WebView, or a device policy disabled JIT. Open the address in a regular Chrome window.",
+  "browser.wasm_failed_safari": "Safari: turn off Lockdown Mode for this site, or use a browser that supports WebAssembly.",
+  "browser.wasm_failed_detail": "Technical reason",
+  "browser.wasm_failed_reload": "Reload",
 
   "osk.keyboard": "On-screen keyboard",
   "osk.shift": "Shift",
