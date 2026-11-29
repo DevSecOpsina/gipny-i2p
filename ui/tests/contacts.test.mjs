@@ -252,6 +252,32 @@ test('optional local resource hints enable effects fallback; changes and disposa
   assert.equal(root.classList.contains('reduced-effects'), false);
 });
 
+test('Calls is a first-class navigation action beside search, not a footer link; the real phone loads only on demand', () => {
+  win.happyDOM.settings.disableIframePageLoading = true;
+  const sidebar = new ui.Sidebar(new ui.Store(), {});
+  document.body.replaceChildren(sidebar.el);
+  try {
+    const phone = sidebar.el.querySelector('.sidebar-calls');
+    assert.ok(phone, 'Calls must be visible above the contact list');
+    assert.equal(phone.textContent.includes('Calls'), true);
+    assert.equal(sidebar.el.querySelector('.sidebar-footer').contains(phone), false);
+    assert.ok(phone.compareDocumentPosition(sidebar.el.querySelector('.contact-list')) & 4);
+    assert.equal(phone.getAttribute('aria-haspopup'), 'dialog');
+    assert.equal(phone.getAttribute('aria-expanded'), 'false');
+    assert.equal(document.querySelector('iframe'), null);
+    phone.click();
+    const panel = document.getElementById(phone.getAttribute('aria-controls'));
+    assert.equal(panel.getAttribute('role'), 'dialog');
+    assert.equal(panel.getAttribute('aria-modal'), 'false');
+    assert.ok(document.getElementById(panel.getAttribute('aria-labelledby')));
+    const frame = panel.querySelector('iframe');
+    assert.equal(frame.src, 'https://gluckdev.github.io/i2phone/#main');
+    assert.equal(frame.getAttribute('allow'), 'microphone');
+    assert.equal(frame.getAttribute('referrerpolicy'), 'no-referrer');
+    assert.equal(phone.getAttribute('aria-expanded'), 'true');
+  } finally { sidebar.destroy(); }
+});
+
 test('the handset stays mounted while minimized and disconnects when the profile view closes', () => {
   win.happyDOM.settings.disableIframePageLoading = true;
   const sidebar = new ui.Sidebar(new ui.Store(), {});
@@ -262,7 +288,7 @@ test('the handset stays mounted while minimized and disconnects when the profile
     phone.click();
     const panel = document.querySelector('.i2phone-panel');
     const frame = panel.querySelector('iframe');
-    assert.equal(frame.src, 'https://gluckdev.github.io/i2phone/');
+    assert.equal(frame.src, 'https://gluckdev.github.io/i2phone/#main');
     panel.querySelector('[title="Minimize phone"]').click();
     assert.equal(panel.hidden, true);
     phone.click();

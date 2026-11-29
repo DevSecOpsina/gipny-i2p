@@ -94,8 +94,8 @@ test('startup card offers installation until a native app is confirmed, and loca
   const { launch, card } = await f.mount();
   assert.deepEqual(f.opened, []);
   assert.equal(document.activeElement, input);
-  assert.equal(launch.parentElement.tagName, 'HEADER');
-  assert.equal(launch.textContent, ui.t('native.install'));
+  assert.ok(launch === null, 'installation is offered only in the card, never a top button');
+  assert.equal(document.querySelector('.native-handoff-bar'), null);
   assert.equal(card.hidden, false);
   const [never, download, builds] = card.querySelectorAll('a');
   const close = card.querySelector('button');
@@ -108,7 +108,7 @@ test('startup card offers installation until a native app is confirmed, and loca
   assert.equal(card.lastElementChild, builds);
   for (const lang of ['ru', 'uk', 'de', 'km', 'vi', 'hi', 'zh', 'en']) {
     ui.setLang(lang);
-    assert.equal(launch.textContent, ui.t('native.install'));
+    assert.ok(document.querySelector('.native-handoff-launch') === null);
     assert.equal(never.textContent, ui.t('native.never'));
     assert.equal(builds.textContent, ui.t('native.all_builds'));
     assert.equal(card.hidden, false);
@@ -116,26 +116,29 @@ test('startup card offers installation until a native app is confirmed, and loca
   close.focus();
   close.click();
   assert.equal(card.hidden, true);
-  assert.equal(document.activeElement, launch);
+  assert.ok(document.activeElement === input, 'closing restores the field focused before the card');
   assert.equal(win.localStorage.getItem('gipny:hide-native-prompt'), null);
   f.leave();
   const next = await f.mount();
   assert.equal(next.card.hidden, false);
-  next.card.querySelector('a').click();
+  const chatShortcut = t.mock.fn();
+  win.addEventListener('keydown', chatShortcut, true);
+  try {
+    next.card.querySelector('.native-download').focus();
+    next.card.querySelector('.native-download').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(next.card.hidden, true);
+    assert.equal(chatShortcut.mock.callCount(), 0);
+    assert.ok(document.activeElement === input);
+  } finally { win.removeEventListener('keydown', chatShortcut, true); }
+  f.leave();
+  const dismissible = await f.mount();
+  dismissible.card.querySelector('a').click();
   assert.ok(win.localStorage.getItem('gipny:hide-native-prompt'));
   f.leave();
   const manual = await f.mount();
   assert.equal(manual.card.hidden, true);
-  manual.launch.click();
-  assert.equal(manual.card.hidden, false, 'the install action opens the download card');
+  assert.ok(manual.launch === null, 'dismissal does not leave a duplicate install button');
   assert.deepEqual(f.opened, [], 'no protocol attempt without a confirmed app');
-  const chatShortcut = t.mock.fn();
-  win.addEventListener('keydown', chatShortcut, true);
-  try {
-    manual.card.querySelector('.native-download').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    assert.equal(manual.card.hidden, true);
-    assert.equal(chatShortcut.mock.callCount(), 0);
-  } finally { win.removeEventListener('keydown', chatShortcut, true); }
 });
 
 test('a confirmed app opens directly; only its current launch can show a fallback', async t => {

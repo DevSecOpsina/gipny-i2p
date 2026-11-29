@@ -67,8 +67,10 @@ export async function installNativeHandoff(): Promise<void> {
   const allBuilds = h('a', { class: 'native-all-builds', href: releases, rel: 'noreferrer', target: '_blank' });
   const card = h('aside', { id: 'native-prompt', 'aria-labelledby': prompt.id, hidden: true },
     h('div', { class: 'native-prompt-actions' }, dismiss, close), prompt, download, allBuilds);
-  const header = h('header', { class: 'native-handoff-bar' }, launch, card);
-  document.body.prepend(header);
+  const header = installed ? h('header', { class: 'native-handoff-bar' }, launch) : null;
+  if (header) document.body.prepend(header);
+  document.body.append(card);
+  let returnFocus: HTMLElement | null = null;
 
   function localize(): void {
     launch.textContent = t(installed ? 'native.open' : 'native.install');
@@ -90,6 +92,7 @@ export async function installNativeHandoff(): Promise<void> {
   // focused field on startup. Older supported browsers use the same inline card.
   if (typeof card.showPopover === 'function') card.setAttribute('popover', 'manual');
   function showCard(): void {
+    if (card.hidden && document.activeElement instanceof HTMLElement) returnFocus = document.activeElement;
     card.hidden = false;
     card.showPopover?.();
   }
@@ -97,7 +100,10 @@ export async function installNativeHandoff(): Promise<void> {
     const restoreFocus = card.contains(document.activeElement);
     if (!card.hidden) card.hidePopover?.();
     card.hidden = true;
-    if (restoreFocus) launch.focus({ preventScroll: true });
+    if (restoreFocus) {
+      const target = header ? launch : returnFocus?.isConnected ? returnFocus : document.querySelector<HTMLElement>('#app input, #app button');
+      target?.focus({ preventScroll: true });
+    }
   }
   close.onclick = hideCard;
   dismiss.onclick = event => {
@@ -164,6 +170,7 @@ export async function installNativeHandoff(): Promise<void> {
     window.removeEventListener('keydown', closeOnEscape, true);
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('focus', onFocus);
-    header.remove();
+    header?.remove();
+    card.remove();
   }, { once: true });
 }
