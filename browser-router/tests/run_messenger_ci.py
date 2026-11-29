@@ -431,7 +431,7 @@ def main():
                 policy = {key: stats.get(key) for key in ('our_hops', 'their_hops', 'padded')}
                 receipt['application_tunnel_policy'].append(policy)
                 if policy != dict(our_hops=2, their_hops=2, padded=True):
-                    raise RuntimeError('Ready client reported an unexpected application tunnel policy')
+                    raise RuntimeError(f'Ready client reported an unexpected application tunnel policy: {policy}')
             receipt['assertions'].append('both ready clients report configured 2/2 application tunnel policy and padding')
             print('MESSENGER_PROGRESS live destinations ready', flush=True)
             alice_card, bob_card = rpc(alice, 'my_card'), rpc(bob, 'my_card')
