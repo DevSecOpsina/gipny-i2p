@@ -74,6 +74,39 @@ export class Sidebar extends View {
       ]);
     });
 
+    const phone = h('button', { class: 'sidebar-link', title: 'i2phone', 'aria-expanded': 'false' },
+      icon('phone', 16), 'i2phone');
+    let handset: HTMLElement | undefined;
+    const closePhone = () => {
+      handset?.remove();
+      handset = undefined;
+      phone.setAttribute('aria-expanded', 'false');
+      phone.focus();
+    };
+    phone.addEventListener('click', () => {
+      if (handset) {
+        handset.hidden = !handset.hidden;
+        phone.setAttribute('aria-expanded', String(!handset.hidden));
+        if (!handset.hidden) handset.querySelector('button')?.focus();
+        return;
+      }
+      const close = h('button', { class: 'icon-btn', title: tr('common.close'), onClick: closePhone }, icon('close'));
+      const minimize = h('button', { class: 'icon-btn', title: tr('sidebar.minimize_phone'), onClick: () => {
+        if (handset) handset.hidden = true;
+        phone.setAttribute('aria-expanded', 'false');
+        phone.focus();
+      } }, '−');
+      handset = h('section', { class: 'i2phone-panel', 'aria-label': 'i2phone' },
+        h('header', {}, h('strong', {}, 'i2phone'), h('div', { class: 'row' }, minimize, close)),
+        h('iframe', { title: 'i2phone', src: 'https://gluckdev.github.io/i2phone/',
+          allow: 'microphone', referrerpolicy: 'no-referrer' }),
+      );
+      document.body.appendChild(handset);
+      phone.setAttribute('aria-expanded', 'true');
+      close.focus();
+    });
+    this.subs.push(() => handset?.remove());
+
     const search = h('input', { class: 'sidebar-search', type: 'search', placeholder: tr('sidebar.search_placeholder'), 'aria-label': tr('sidebar.search_placeholder') });
     search.addEventListener('input', () => { this.filter = search.value.trim().toLowerCase(); this.renderList(); });
 
@@ -96,6 +129,7 @@ export class Sidebar extends View {
         ),
       ),
       h('div', { class: 'sidebar-footer' },
+        phone,
         h('button', { class: 'sidebar-link', onClick: () => this.about() }, icon('shield', 16), tr('sidebar.about')),
         h('button', { class: 'icon-btn', title: tr('sidebar.lock'), onClick: () => this.store.lock() }, icon('lock', 18)),
       ),

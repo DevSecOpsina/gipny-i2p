@@ -64,6 +64,7 @@ export const ru = {
   "sidebar.search_placeholder": "Поиск контактов",
   "sidebar.search_messages": "Поиск по сообщениям",
   "sidebar.settings": "Настройки",
+  "sidebar.minimize_phone": "Свернуть телефон",
   "sidebar.new_chat": "Новый контакт или чат",
   "sidebar.new_contact": "Новый контакт",
   "sidebar.new_group": "Новая группа",

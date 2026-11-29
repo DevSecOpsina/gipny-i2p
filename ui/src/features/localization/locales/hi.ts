@@ -63,6 +63,7 @@ export const hi = {
   "sidebar.search_placeholder": "संपर्क खोजें",
   "sidebar.search_messages": "संदेश खोजें",
   "sidebar.settings": "सेटिंग्स",
+  "sidebar.minimize_phone": "फ़ोन छोटा करें",
   "sidebar.new_chat": "नया संपर्क या चैट",
   "sidebar.new_contact": "नया संपर्क",
   "sidebar.new_group": "नया समूह",

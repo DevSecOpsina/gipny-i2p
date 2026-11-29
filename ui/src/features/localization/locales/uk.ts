@@ -63,6 +63,7 @@ export const uk = {
   "sidebar.search_placeholder": "Пошук контактів",
   "sidebar.search_messages": "Пошук повідомлень",
   "sidebar.settings": "Налаштування",
+  "sidebar.minimize_phone": "Згорнути телефон",
   "sidebar.new_chat": "Новий контакт або чат",
   "sidebar.new_contact": "Новий контакт",
   "sidebar.new_group": "Нова група",

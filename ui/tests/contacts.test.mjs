@@ -251,3 +251,25 @@ test('optional local resource hints enable effects fallback; changes and disposa
   dispose(); connection.dispatchEvent(new win.Event('change'));
   assert.equal(root.classList.contains('reduced-effects'), false);
 });
+
+test('the handset stays mounted while minimized and disconnects when the profile view closes', () => {
+  win.happyDOM.settings.disableIframePageLoading = true;
+  const sidebar = new ui.Sidebar(new ui.Store(), {});
+  document.body.replaceChildren(sidebar.el);
+  const phone = sidebar.el.querySelector('button[title="i2phone"]');
+  try {
+    assert.equal(document.querySelector('.i2phone-panel iframe'), null);
+    phone.click();
+    const panel = document.querySelector('.i2phone-panel');
+    const frame = panel.querySelector('iframe');
+    assert.equal(frame.src, 'https://gluckdev.github.io/i2phone/');
+    panel.querySelector('[title="Minimize phone"]').click();
+    assert.equal(panel.hidden, true);
+    phone.click();
+    assert.equal(panel.hidden, false);
+    assert.equal(panel.querySelector('iframe'), frame);
+  } finally {
+    sidebar.destroy();
+  }
+  assert.equal(document.querySelector('.i2phone-panel'), null);
+});

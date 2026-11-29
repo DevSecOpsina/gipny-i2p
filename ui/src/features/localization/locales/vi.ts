@@ -63,6 +63,7 @@ export const vi = {
   "sidebar.search_placeholder": "Tìm kiếm liên hệ",
   "sidebar.search_messages": "Tìm kiếm tin nhắn",
   "sidebar.settings": "Cài đặt",
+  "sidebar.minimize_phone": "Thu nhỏ điện thoại",
   "sidebar.new_chat": "Liên hệ hoặc trò chuyện mới",
   "sidebar.new_contact": "Liên hệ mới",
   "sidebar.new_group": "Nhóm mới",

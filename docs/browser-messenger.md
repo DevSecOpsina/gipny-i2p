@@ -432,3 +432,10 @@ not run this path (no OPFS sync access handles). CI does not replace real Safari
 or a phone.
 [Historical evidence](archive/browser-validation-2026-11-01.md)
 does not validate these new changes.
+
+Кнопка **i2phone** внизу списка чатов открывает панель телефона. При первом
+входе импортируйте карточку i2phone. Вкладка Dialpad служит для звонков,
+SMS — для отправки на мобильный номер в международном формате. Кнопка «−»
+сворачивает панель на время переписки и сохраняет звонок. Закрытие панели
+или блокировка мессенджера отключает телефон. Панель загружается со страницы
+проекта `https://gluckdev.github.io/i2phone/` при открытии.

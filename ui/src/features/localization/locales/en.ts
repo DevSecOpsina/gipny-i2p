@@ -66,6 +66,7 @@ export const en = {
   "sidebar.search_placeholder": "Search contacts",
   "sidebar.search_messages": "Search messages",
   "sidebar.settings": "Settings",
+  "sidebar.minimize_phone": "Minimize phone",
   "sidebar.new_chat": "New contact or chat",
   "sidebar.new_contact": "New contact",
   "sidebar.new_group": "New group",

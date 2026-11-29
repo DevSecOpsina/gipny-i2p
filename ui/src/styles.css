@@ -2968,3 +2968,22 @@ button { overflow-wrap: anywhere; }
     padding: 22px 18px max(18px, var(--safe-bottom));
   }
 }
+
+.i2phone-panel {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  z-index: 80;
+  width: min(480px, calc(100% - 24px));
+  height: min(720px, calc(100% - 24px));
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 8px 32px #0004;
+}
+.i2phone-panel[hidden] { display: none; }
+.i2phone-panel header { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; }
+.i2phone-panel iframe { flex: 1; width: 100%; min-height: 0; border: 0; }

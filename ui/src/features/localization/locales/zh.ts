@@ -63,6 +63,7 @@ export const zh = {
   "sidebar.search_placeholder": "搜索联系人",
   "sidebar.search_messages": "搜索消息",
   "sidebar.settings": "设置",
+  "sidebar.minimize_phone": "最小化电话",
   "sidebar.new_chat": "新联系人或聊天",
   "sidebar.new_contact": "新联系人",
   "sidebar.new_group": "新组",

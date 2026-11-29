@@ -63,6 +63,7 @@ export const km = {
   "sidebar.search_placeholder": "ស្វែងរកទំនាក់ទំនង",
   "sidebar.search_messages": "ស្វែងរកសារ",
   "sidebar.settings": "ការកំណត់",
+  "sidebar.minimize_phone": "បង្រួមទូរសព្ទ",
   "sidebar.new_chat": "ទំនាក់ទំនងថ្មី ឬជជែក",
   "sidebar.new_contact": "ទំនាក់ទំនងថ្មី។",
   "sidebar.new_group": "ក្រុមថ្មី។",

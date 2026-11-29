@@ -10,3 +10,4 @@ export { AboutModal } from '../src/features/settings/about';
 export { addContact as addBrowserContact } from '../src/browser-core/messaging/contacts';
 export { ingestGroup, groupWire } from '../src/browser-core/messaging/groups';
 export { newState } from '../src/browser-core/profiles/model';
+export { Sidebar } from '../src/features/messaging/sidebar';
