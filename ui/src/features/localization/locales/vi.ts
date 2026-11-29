@@ -3,6 +3,7 @@ import type { en } from './en.ts';
 /** UI messages; user content and protocol identifiers remain unchanged. */
 export const vi = {
   "native.open": "Mở trong ứng dụng",
+  "native.install": "Cài đặt ứng dụng",
   "native.prompt": "Cài bản thử nghiệm Gipny trên thiết bị của bạn.",
   "native.no_build": "Bạn có thể tiếp tục dùng Gipny trong trình duyệt trên thiết bị này.",
   "native.download": "Tải xuống cho {os} ({format})",

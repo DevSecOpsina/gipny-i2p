@@ -1,6 +1,7 @@
 /** Russian UI messages. Keep keys and placeholders aligned with en.ts. */
 export const ru = {
   "native.open": "Открыть в приложении",
+  "native.install": "Установить приложение",
   "native.prompt": "Установите тестовую версию Gipny на своё устройство.",
   "native.no_build": "На этом устройстве можно пользоваться Gipny в браузере.",
   "native.download": "Скачать для {os} ({format})",

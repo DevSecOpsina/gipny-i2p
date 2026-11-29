@@ -3,6 +3,7 @@ import type { en } from './en.ts';
 /** UI messages; user content and protocol identifiers remain unchanged. */
 export const km = {
   "native.open": "បើកក្នុងកម្មវិធី",
+  "native.install": "ដំឡើងកម្មវិធី",
   "native.prompt": "ដំឡើងកំណែសាកល្បងរបស់ Gipny លើឧបករណ៍របស់អ្នក។",
   "native.no_build": "អ្នកអាចបន្តប្រើ Gipny ក្នុងកម្មវិធីរុករកលើឧបករណ៍នេះ។",
   "native.download": "ទាញយកសម្រាប់ {os} ({format})",

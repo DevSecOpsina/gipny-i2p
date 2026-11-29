@@ -3,6 +3,7 @@ import type { en } from './en.ts';
 /** UI messages; user content and protocol identifiers remain unchanged. */
 export const zh = {
   "native.open": "在应用中打开",
+  "native.install": "安装应用",
   "native.prompt": "在设备上安装 Gipny 候选发布版。",
   "native.no_build": "你可以继续在此设备的浏览器中使用 Gipny。",
   "native.download": "下载 {os} 版（{format}）",

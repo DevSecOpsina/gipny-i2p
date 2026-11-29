@@ -3,6 +3,7 @@ import type { ru } from './ru.ts';
 /** English UI messages. Technical payloads and user content are never translated. */
 export const en = {
   "native.open": "Open in app",
+  "native.install": "Install app",
   "native.prompt": "Install the Gipny release candidate on your device.",
   "native.no_build": "Continue using Gipny in your browser on this device.",
   "native.download": "Download for {os} ({format})",

@@ -2029,11 +2029,31 @@ function browserAppUrl(language) {
   return './app/browser.html?lang=' + (Object.hasOwn(messages, language) ? language : 'ru');
 }
 
-/** A visible action that tries the installed client, then opens the web client. */
+let refreshNativeOpen = null;
+
+/** An install offer unless the browser itself confirms the native app. iOS has
+ * neither a native package nor a reliable scheme handoff, so nothing is shown. */
 function initializeNativeOpen(root, browser) {
   const schedule = browser.setTimeout || setTimeout;
-  for (const action of root.querySelectorAll('[data-native-open]') || []) {
+  const actions = [...(root.querySelectorAll('[data-native-open]') || [])];
+  if (detectDevice(browser.navigator).platform === 'iOS') {
+    for (const action of actions) action.hidden = true;
+    return;
+  }
+  let installed = false;
+  const copyFor = () => messages[root.documentElement.lang] || messages.ru;
+  const apply = () => {
+    const copy = copyFor();
+    for (const action of actions) {
+      action.hidden = false;
+      action.textContent = installed ? copy.openNative : copy.download;
+    }
+  };
+  refreshNativeOpen = apply;
+  apply();
+  for (const action of actions) {
     action.addEventListener('click', () => {
+      if (!installed) { browser.location.href = 'https://github.com/gluckdev/gipny-i2p/releases'; return; }
       let opened = false;
       const mark = () => { opened = true; };
       browser.addEventListener?.('blur', mark, { once: true });
@@ -2043,6 +2063,11 @@ function initializeNativeOpen(root, browser) {
       }, 900);
     });
   }
+  Promise.resolve(browser.navigator?.getInstalledRelatedApps?.()).then(apps => {
+    if (!apps?.some(app => /gipny/i.test(app.id || ''))) return;
+    installed = true;
+    apply();
+  }).catch(() => { /* Unknown means not installed: keep the install offer. */ });
 }
 
 function renderDownload(root) {
@@ -2098,6 +2123,7 @@ export function applyLanguage(language, root) {
   for (const node of root.querySelectorAll('[data-i18n-aria]')) node.setAttribute('aria-label', copy[node.dataset.i18nAria]);
   for (const button of root.querySelectorAll('[data-language]')) button.setAttribute('aria-pressed', String(button.dataset.language === selected));
   for (const link of root.querySelectorAll('[data-browser-app]')) link.setAttribute('href', browserAppUrl(selected));
+  refreshNativeOpen?.();
   renderDownload(root);
   return selected;
 }

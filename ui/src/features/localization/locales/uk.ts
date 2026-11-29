@@ -3,6 +3,7 @@ import type { en } from './en.ts';
 /** UI messages; user content and protocol identifiers remain unchanged. */
 export const uk = {
   "native.open": "Відкрити в застосунку",
+  "native.install": "Встановити застосунок",
   "native.prompt": "Установіть тестову версію Gipny на свій пристрій.",
   "native.no_build": "На цьому пристрої можна користуватися Gipny у браузері.",
   "native.download": "Завантажити для {os} ({format})",
