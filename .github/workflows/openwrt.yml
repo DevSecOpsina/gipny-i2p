@@ -58,8 +58,9 @@ jobs:
           sudo apt-get install -y -qq build-essential perl curl xz-utils zstd python3 qemu-user busybox
       # All targets use musl 1.2.5. Pin Rust too; changing either is an ABI
       # review, especially for 32-bit time_t and prebuilt C++ runtime archives.
-      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: '1.100.1'
           targets: ${{ matrix.target }}
       - name: release diagnostics policy
         run: |

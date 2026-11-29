@@ -64,8 +64,9 @@ jobs:
         run: node site/build.mjs _site "$RUNNER_TEMP/gipny-release.json"
       - name: Prepare the pinned browser router source
         run: python3 browser-router/scripts/prepare_emissary.py
-      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: '1.100.1'
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
