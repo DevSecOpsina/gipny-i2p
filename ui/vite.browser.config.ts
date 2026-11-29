@@ -69,6 +69,10 @@ self.addEventListener('fetch', event => {
     event.respondWith(caches.open(CACHE).then(async cache => (await cache.match(shell)) || fetch(event.request)));
     return;
   }
+  if (event.request.destination === 'worker' || event.request.destination === 'sharedworker') {
+    event.respondWith(fetch(event.request).catch(() => caches.open(CACHE).then(cache => cache.match(event.request))));
+    return;
+  }
   if (!ALLOWED.has(event.request.url)) return;
   event.respondWith(caches.open(CACHE).then(async cache => (await cache.match(event.request)) || fetch(event.request)));
 });

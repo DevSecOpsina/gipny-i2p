@@ -4,6 +4,7 @@ import { clearBrowserFiles } from './features/files/browser-files';
 
 const client = new BrowserCoreClient();
 configureBrowserBackend(client);
+Object.defineProperty(globalThis, '__gipnyClient', { value: client, configurable: true });
 // UI, configuration and the fresh worker's JS/WASM load concurrently. Profile
 // commands that need networking wait on the client's configuration barrier.
 void client.prepare().catch(() => { /* The ordinary auth path reports failures. */ });
