@@ -18,7 +18,7 @@ for (const key of ['window', 'document', 'localStorage', 'navigator', 'Node', 'H
   Object.defineProperty(globalThis, key, { value: key === 'window' ? win : win[key], configurable: true });
 }
 const ui = await import(pathToFileURL(join(dir, 'entry.mjs')).href);
-const { nativeDownload, installNativeHandoff } = await import(pathToFileURL(join(dir, 'handoff.mjs')).href);
+const { nativeDownload, nativeInstalled, installNativeHandoff } = await import(pathToFileURL(join(dir, 'handoff.mjs')).href);
 after(async () => { await win.happyDOM.abort(); await rm(dir, { recursive: true, force: true }); });
 
 test('native downloads select a published installer for the reported platform', () => {
@@ -43,12 +43,22 @@ test('native downloads select a published installer for the reported platform', 
   }
 });
 
-function nativeHandoffFixture(t) {
+test('installation is confirmed only by a related app, never by a scheme guess', async () => {
+  const device = { userAgent: '', platform: 'Win32', maxTouchPoints: 0 };
+  assert.equal(await nativeInstalled(device), false);
+  assert.equal(await nativeInstalled({ ...device, getInstalledRelatedApps: async () => [] }), false);
+  assert.equal(await nativeInstalled({ ...device, getInstalledRelatedApps: async () => [{ id: 'other.app' }] }), false);
+  assert.equal(await nativeInstalled({ ...device, getInstalledRelatedApps: async () => [{ id: 'app.gipny', platform: 'android_app' }] }), true);
+});
+
+function nativeHandoffFixture(t, installed = false) {
   const opened = [];
   const local = win.localStorage, session = win.sessionStorage;
   let focused = true, visible = true;
+  const previousRelated = win.navigator.getInstalledRelatedApps;
   t.mock.method(win.location, 'assign', url => { opened.push(url); });
   t.mock.getter(win.navigator, 'userAgent', () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
+  win.navigator.getInstalledRelatedApps = async () => installed ? [{ id: 'app.gipny', platform: 'android_app' }] : [];
   t.mock.getter(win.document, 'visibilityState', () => visible ? 'visible' : 'hidden');
   t.mock.method(win.document, 'hasFocus', () => focused);
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -60,12 +70,14 @@ function nativeHandoffFixture(t) {
     leave();
     local.removeItem('gipny:hide-native-prompt');
     session.removeItem('gipny:native-handoff');
+    if (previousRelated) win.navigator.getInstalledRelatedApps = previousRelated;
+    else delete win.navigator.getInstalledRelatedApps;
     ui.setLang('en');
   });
   return {
     opened, leave,
-    mount() {
-      installNativeHandoff();
+    async mount() {
+      await installNativeHandoff();
       return { launch: document.querySelector('.native-handoff-launch'), card: document.querySelector('#native-prompt') };
     },
     focus(value) { focused = value; win.dispatchEvent(new win.Event(value ? 'focus' : 'blur')); },
@@ -73,17 +85,17 @@ function nativeHandoffFixture(t) {
   };
 }
 
-test('startup card is nonmodal, localizes in place, and distinguishes close from persistent dismissal', t => {
+test('startup card offers installation until a native app is confirmed, and localizes in place', async t => {
   const f = nativeHandoffFixture(t);
   const input = document.createElement('input');
   document.body.append(input);
   input.focus();
   t.after(() => input.remove());
-  const { launch, card } = f.mount();
+  const { launch, card } = await f.mount();
   assert.deepEqual(f.opened, []);
   assert.equal(document.activeElement, input);
-  assert.equal(launch.parentElement.tagName, 'HEADER');
-  assert.equal(launch.textContent, 'Open in app');
+  assert.ok(launch === null, 'installation is offered only in the card, never a top button');
+  assert.equal(document.querySelector('.native-handoff-bar'), null);
   assert.equal(card.hidden, false);
   const [never, download, builds] = card.querySelectorAll('a');
   const close = card.querySelector('button');
@@ -96,7 +108,7 @@ test('startup card is nonmodal, localizes in place, and distinguishes close from
   assert.equal(card.lastElementChild, builds);
   for (const lang of ['ru', 'uk', 'de', 'km', 'vi', 'hi', 'zh', 'en']) {
     ui.setLang(lang);
-    assert.equal(launch.textContent, ui.t('native.open'));
+    assert.ok(document.querySelector('.native-handoff-launch') === null);
     assert.equal(never.textContent, ui.t('native.never'));
     assert.equal(builds.textContent, ui.t('native.all_builds'));
     assert.equal(card.hidden, false);
@@ -104,33 +116,36 @@ test('startup card is nonmodal, localizes in place, and distinguishes close from
   close.focus();
   close.click();
   assert.equal(card.hidden, true);
-  assert.equal(document.activeElement, launch);
+  assert.ok(document.activeElement === input, 'closing restores the field focused before the card');
   assert.equal(win.localStorage.getItem('gipny:hide-native-prompt'), null);
   f.leave();
-  const next = f.mount();
+  const next = await f.mount();
   assert.equal(next.card.hidden, false);
-  next.card.querySelector('a').click();
-  assert.ok(win.localStorage.getItem('gipny:hide-native-prompt'));
-  f.leave();
-  const manual = f.mount();
-  assert.equal(manual.card.hidden, true);
-  manual.launch.click();
-  assert.deepEqual(f.opened, ['gipny://open']);
-  assert.equal(manual.card.hidden, true);
-  t.mock.timers.tick(2000);
-  assert.equal(manual.card.hidden, false, 'an explicit failed launch still offers the installer');
   const chatShortcut = t.mock.fn();
   win.addEventListener('keydown', chatShortcut, true);
   try {
-    manual.card.querySelector('.native-download').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    assert.equal(manual.card.hidden, true);
+    next.card.querySelector('.native-download').focus();
+    next.card.querySelector('.native-download').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(next.card.hidden, true);
     assert.equal(chatShortcut.mock.callCount(), 0);
+    assert.ok(document.activeElement === input);
   } finally { win.removeEventListener('keydown', chatShortcut, true); }
+  f.leave();
+  const dismissible = await f.mount();
+  dismissible.card.querySelector('a').click();
+  assert.ok(win.localStorage.getItem('gipny:hide-native-prompt'));
+  f.leave();
+  const manual = await f.mount();
+  assert.equal(manual.card.hidden, true);
+  assert.ok(manual.launch === null, 'dismissal does not leave a duplicate install button');
+  assert.deepEqual(f.opened, [], 'no protocol attempt without a confirmed app');
 });
 
-test('only the current launch can show a fallback, and a hidden page suppresses the startup card for this tab', t => {
-  const f = nativeHandoffFixture(t);
-  const { launch, card } = f.mount();
+test('a confirmed app opens directly; only its current launch can show a fallback', async t => {
+  const f = nativeHandoffFixture(t, true);
+  const { launch, card } = await f.mount();
+  assert.equal(launch.textContent, ui.t('native.open'));
+  assert.equal(card.hidden, true, 'no install prompt when the app is confirmed');
   launch.click();
   t.mock.timers.tick(1000);
   launch.click();
@@ -148,27 +163,31 @@ test('only the current launch can show a fallback, and a hidden page suppresses 
   t.mock.timers.tick(4000);
   assert.equal(card.hidden, true);
   f.leave();
-  const later = f.mount();
+  const later = await f.mount();
   assert.equal(later.card.hidden, true);
   assert.equal(win.localStorage.getItem('gipny:hide-native-prompt'), null);
   later.launch.click();
   t.mock.timers.tick(2000);
   assert.equal(later.card.hidden, false);
   f.leave();
-  assert.equal(f.mount().card.hidden, false, 'a later failure supersedes the earlier handoff');
+  assert.equal((await f.mount()).card.hidden, true, 'a confirmed app starts without an install card');
 });
 
-test('restricted storage and an unsupported device still allow dismissal and a synchronous launch fallback', t => {
+test('iOS shows no install or open-app handoff at all', async t => {
   const f = nativeHandoffFixture(t);
   t.mock.getter(win.navigator, 'userAgent', () => 'iPhone; like Mac OS X');
+  const { launch, card } = await f.mount();
+  assert.equal(launch, null);
+  assert.equal(card, null);
+  assert.deepEqual(f.opened, []);
+});
+
+test('restricted storage still allows the install card and a synchronous fallback', async t => {
+  const f = nativeHandoffFixture(t, true);
   t.mock.getter(win, 'localStorage', () => { throw new Error('restricted'); });
   t.mock.getter(win, 'sessionStorage', () => { throw new Error('restricted'); });
   t.mock.method(win.location, 'assign', () => { throw new Error('protocol blocked'); });
-  const { launch, card } = f.mount();
-  assert.equal(card.hidden, false);
-  assert.equal(card.querySelector('.native-download').hasAttribute('href'), false);
-  assert.equal(card.querySelector('.native-download').hidden, true);
-  card.querySelector('a').click();
+  const { launch, card } = await f.mount();
   assert.equal(card.hidden, true);
   launch.click();
   assert.equal(card.hidden, false);

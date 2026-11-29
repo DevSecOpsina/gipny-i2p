@@ -718,8 +718,14 @@ export class BrowserBackend {
       }
       if (incoming.typing === false && incoming.body.startsWith('gipny-call/1 ')) {
         const frame = incoming.body.slice('gipny-call/1 '.length);
-        if (contact?.request === 'none' && !incoming.group && incoming.origin_msg_id === 0
-            && frame.length <= 8192 && Math.abs(Date.now() - incoming.sent_at) <= 30000) {
+        if (contact && contact.trust !== 2 && contact.request !== 'incoming' && !incoming.group
+            && incoming.origin_msg_id === 0 && frame.length <= 8192 && Math.abs(Date.now() - incoming.sent_at) <= 30000) {
+          // The invite is the peer's first answer to our introduction, so the
+          // contact is no longer merely outgoing.
+          if (contact.request === 'outgoing') {
+            contact.request = 'none';
+            events.push({ ContactUpdated: { contact_id: contact.id } });
+          }
           events.push({ CallFrame: { contact_id: contact.id, frame, sent_at: incoming.sent_at } });
         }
         rememberEnvelope(state, { hash, peer, ack: null });
@@ -928,13 +934,15 @@ export class BrowserBackend {
       const relay = this.relay;
       const contact = state.contacts.find(c => c.id === args.contactId);
       const frame = text(args, 'frame');
-      if (!relay || !contact || contact.request !== 'none' || contact.trust === 2 || !frame.length || frame.length > 8192) throw new Error('I2P call unavailable');
+      // Outgoing contacts came from a card we added ourselves; their relay
+      // and keys are known, so the invite itself may establish the session.
+      if (!relay || !contact || contact.request === 'incoming' || contact.trust === 2 || !frame.length || frame.length > 8192) throw new Error('I2P call unavailable');
       const address = contact.relay || contact.i2p_address;
       const peer = contact.sign_pk;
       const bundle = engine.has_session(peer) ? new Uint8Array() : await relay.bundle(address, peer);
       const encrypted = await this.transact((next, crypto) => {
         const current = next.contacts.find(c => c.id === args.contactId && c.sign_pk === peer);
-        if (crypto !== engine || this.relay !== relay || current?.request !== 'none' || current.trust === 2) throw new Error('I2P call ended');
+        if (crypto !== engine || this.relay !== relay || !current || current.request === 'incoming' || current.trust === 2) throw new Error('I2P call ended');
         const letter = payload(this.identity!, next.displayName);
         letter.typing = false;
         letter.relay_address = null;

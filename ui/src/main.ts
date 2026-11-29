@@ -7,6 +7,7 @@ import { SearchModal } from './features/messaging/search';
 import { applyTheme } from './app/theme';
 import { installOsk, installViewportTracking } from './features/keyboard/osk';
 import { errorText } from './app/error-text';
+import { renderWasmStartupFailure, wasmStartupFailure } from './browser-core/startup-error';
 
 // theme-init.js already set this before paint; re-apply in case it was blocked.
 applyTheme();
@@ -29,6 +30,8 @@ async function start(): Promise<void> {
 }
 void start().catch(error => {
   clearBrowserFiles();
+  const wasmFailure = usesBrowserCore() ? wasmStartupFailure(error) : null;
+  if (wasmFailure) { renderWasmStartupFailure(root!, wasmFailure, error); return; }
   const message = document.createElement('div');
   message.className = 'auth err'; message.textContent = errorText(error);
   root!.replaceChildren(message);

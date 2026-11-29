@@ -15,6 +15,7 @@ import { SearchModal } from './search';
 import { icon } from '../../app/icons';
 import { loadAvatarChoices, onAvatarsChanged } from '../identity/avatars';
 import { getLocale } from '../localization/i18n';
+import { openBugtracker as openBugtrackerReport } from './bug-report';
 
 /** Built-in sections that can be folded, remembered per device. */
 type Section = 'groups' | 'requests' | 'contacts';
@@ -73,6 +74,46 @@ export class Sidebar extends View {
       ]);
     });
 
+    const panelId = 'i2phone-panel';
+    const phone = h('button', {
+      class: 'sidebar-calls sidebar-link', title: 'i2phone',
+      'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': panelId,
+    }, icon('phone', 16), 'Calls');
+    let handset: HTMLElement | undefined;
+    const closePhone = () => {
+      handset?.remove();
+      handset = undefined;
+      phone.setAttribute('aria-expanded', 'false');
+      phone.focus();
+    };
+    phone.addEventListener('click', () => {
+      if (handset) {
+        handset.hidden = !handset.hidden;
+        phone.setAttribute('aria-expanded', String(!handset.hidden));
+        if (!handset.hidden) handset.querySelector('button')?.focus();
+        return;
+      }
+      const close = h('button', { class: 'icon-btn', title: tr('common.close'), onClick: closePhone }, icon('close'));
+      const minimize = h('button', { class: 'icon-btn', title: tr('sidebar.minimize_phone'), onClick: () => {
+        if (handset) handset.hidden = true;
+        phone.setAttribute('aria-expanded', 'false');
+        phone.focus();
+      } }, '−');
+      const headingId = 'i2phone-panel-title';
+      handset = h('section', {
+        id: panelId, class: 'i2phone-panel',
+        role: 'dialog', 'aria-modal': 'false', 'aria-labelledby': headingId, 'aria-label': 'i2phone',
+      },
+        h('header', {}, h('strong', { id: headingId }, 'i2phone'), h('div', { class: 'row' }, minimize, close)),
+        h('iframe', { title: 'i2phone', src: 'https://gluckdev.github.io/i2phone/#main',
+          allow: 'microphone', referrerpolicy: 'no-referrer' }),
+      );
+      document.body.appendChild(handset);
+      phone.setAttribute('aria-expanded', 'true');
+      close.focus();
+    });
+    this.subs.push(() => handset?.remove());
+
     const search = h('input', { class: 'sidebar-search', type: 'search', placeholder: tr('sidebar.search_placeholder'), 'aria-label': tr('sidebar.search_placeholder') });
     search.addEventListener('input', () => { this.filter = search.value.trim().toLowerCase(); this.renderList(); });
 
@@ -86,6 +127,7 @@ export class Sidebar extends View {
         ),
       ),
       h('div', { class: 'sidebar-search-wrap' }, search),
+      phone,
       this.listEl,
       h('button', { type: 'button', class: 'bugtracker-contact', onClick: () => this.openBugtracker() },
         h('span', { class: 'bugtracker-icon', 'aria-hidden': 'true' }, '🐛'),
@@ -371,27 +413,7 @@ export class Sidebar extends View {
   }
 
   private openBugtracker(): void {
-    // Адрес багтрекера из gipny:v3 b32
-    const bugtrackerAddress = 'gipny:v3:AwZjN5KVFwO5s40WLLm0s2oP_EIukjZzOOlIz8lAScK21YYs7ixctfKjqWFxAsdOIaq_9Q_Zc5GpVE8MSIOZ_EeaH5UOGjm1rmMpfJD1hbL23gpP4T4TA4f0ApRPcwyKwHxuqW8jiMRP5wHiHVdZ4ilL5JrP8-DbmINqZgICOKrPBUdMdWNrBLbJJQ';
-    // Проверяем, есть ли уже контакт багтрекера
-    const contacts = this.store.contacts.get();
-    const bugtracker = contacts.find((c) => c.i2p_address === bugtrackerAddress);
-    
-    if (bugtracker) {
-      // Открываем чат с существующим контактом
-      this.store.selectChat({ kind: 'contact', id: bugtracker.id });
-    } else {
-      // Открываем модальное окно добавления контакта с предзаполненным адресом
-      this.app.openModal((close) => {
-        const modal = new AddContactModal(this.store, close);
-        // Заполняем адрес багтрекера
-        setTimeout(() => {
-          const input = modal.el.querySelector('input[type="text"]') as HTMLInputElement;
-          if (input) input.value = bugtrackerAddress;
-        }, 0);
-        return modal.el;
-      });
-    }
+    void openBugtrackerReport(this.store, this.app);
   }
 
   private search(): void {

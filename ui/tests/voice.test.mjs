@@ -60,6 +60,15 @@ try {
       return pages[0].evaluate(data => window.workerCall(data), { side, command: 'send', frame, lane });
     });
   }
+  // A contact added from a card is still `outgoing` until they answer. The
+  // call control must already be visible there, and stay hidden for strangers.
+  await pages[0].evaluate(() => document.querySelector('[data-list-key="contact:3"]').click());
+  await pages[0].waitForSelector('.chat-header');
+  assert.equal(await pages[0].locator('.voice-call').isVisible(), true, 'outgoing contacts can be called');
+  await pages[0].evaluate(() => [...document.querySelectorAll('.contact')].find(el => el.textContent.includes('Анна')).click());
+  await pages[0].waitForSelector('.chat-header');
+  assert.equal(await pages[0].locator('.voice-call').isVisible(), true);
+
   await pages[0].exposeFunction('deliverToPage', (side, event) => pages[side].evaluate(e => window.receiveCall(e), event));
   await pages[0].evaluate(async () => {
     const worker = new Worker('/tests/voice-worker.js', { type: 'module' });

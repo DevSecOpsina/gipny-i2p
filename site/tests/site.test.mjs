@@ -502,33 +502,57 @@ test('navigation, hero, downloads, getting started and mobile actions lead with 
   assert.equal([...html.matchAll(/data-native-open\b/g)].length, 3);
 });
 
-test('native app action tries the installed client and falls back to the localized web app', () => {
-  const doc = documentFixture();
-  const events = {};
-  const navigations = [];
-  const pending = [];
-  const browser = {
-    location: { search: '', get href() { return 'https://example.test/project/'; }, set href(value) { navigations.push(value); } },
-    navigator: { languages: ['en-US'] },
-    history: {},
-    addEventListener(name, callback) { events[name] = callback; },
-    setTimeout(callback) { pending.push(callback); },
+function nativeBrowser(doc, related) {
+  const events = {}, navigations = [], pending = [];
+  return {
+    doc, events, navigations, pending,
+    browser: {
+      location: { search: '', get href() { return 'https://example.test/project/'; }, set href(value) { navigations.push(value); } },
+      navigator: { languages: ['en-US'], ...(related ? { getInstalledRelatedApps: async () => related } : {}) },
+      history: {},
+      addEventListener(name, callback) { events[name] = callback; },
+      setTimeout(callback) { pending.push(callback); },
+    },
   };
-  initialize(doc, browser);
+}
+
+test('native action offers installation until the browser confirms an installed app', async () => {
+  const doc = documentFixture();
+  const f = nativeBrowser(doc);
+  initialize(doc, f.browser);
   assert.equal(doc.nativeOpen.length, 3);
+  assert.equal(doc.nativeOpen[0].textContent, messages.en.download);
   doc.nativeOpen[0].listeners.click();
-  assert.equal(navigations[0], 'gipny://open');
-  assert.equal(pending.length, 1);
-  pending[0]();
-  assert.equal(navigations[1], './app/browser.html?lang=en');
-  navigations.length = 0;
-  pending.length = 0;
+  assert.deepEqual(f.navigations, ['https://github.com/gluckdev/gipny-i2p/releases']);
+  await Promise.resolve();
+  assert.equal(doc.nativeOpen[1].textContent, messages.en.download);
+});
+
+test('a confirmed native app opens directly and falls back to the localized web app', async () => {
+  const doc = documentFixture();
+  const f = nativeBrowser(doc, [{ id: 'app.gipny', platform: 'android_app' }]);
+  initialize(doc, f.browser);
+  await Promise.resolve();
+  assert.equal(doc.nativeOpen[0].textContent, messages.en.openNative);
+  doc.nativeOpen[0].listeners.click();
+  assert.equal(f.navigations[0], 'gipny://open');
+  assert.equal(f.pending.length, 1);
+  f.pending[0]();
+  assert.equal(f.navigations[1], './app/browser.html?lang=en');
+  f.navigations.length = 0;
+  f.pending.length = 0;
   doc.nativeOpen[1].listeners.click();
-  events.blur();
-  pending[0]();
-  assert.deepEqual(navigations, ['gipny://open'], 'an opened native app must not be overwritten by the fallback');
+  f.events.blur();
+  f.pending[0]();
+  assert.deepEqual(f.navigations, ['gipny://open'], 'an opened native app must not be overwritten by the fallback');
   doc.nativeOpen[2].listeners.click();
-  assert.equal(navigations.at(-1), 'gipny://open');
+  assert.equal(f.navigations.at(-1), 'gipny://open');
+});
+
+test('iOS landing hides every native-app action', () => {
+  const doc = documentFixture();
+  initialize(doc, { location: new URL('https://example.test/project/?lang=en'), navigator: { userAgent: 'iPhone' }, history: {}, addEventListener() {} });
+  for (const action of doc.nativeOpen) assert.equal(action.hidden, true);
 });
 
 test('web copy promises full feature parity and two intermediate tunnel hops in every language', async () => {

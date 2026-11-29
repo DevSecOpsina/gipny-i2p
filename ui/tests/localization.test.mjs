@@ -145,6 +145,39 @@ test('card export keeps copying disabled until ready and never copies an encodin
   }
 });
 
+test('browser card export paints its QR when there is no hosted relay', async () => {
+  const previous = { address: Api.getRelayAddress, info: Api.getRelayInfo, qr: Api.qrSvg,
+    clipboard: Object.getOwnPropertyDescriptor(navigator, 'clipboard') };
+  const source = cardFixtures.valid[0].input;
+  const qr = [], copied = [];
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { copied.push(text); } } });
+  try {
+    Api.qrSvg = async (card) => { qr.push(card); return '<svg></svg>'; };
+    Api.getRelayAddress = async () => source.relay;
+    // Browser core reports `unconfigured`: it hosts no relay, its own
+    // destination from get_relay_address is the mailbox in the card.
+    Api.getRelayInfo = async () => ({ hosted: { state: 'unconfigured', reason: 'offline' },
+      dial: { attempts: 0, last_error: null, unreachable_checks: 0, unreachable_error: null } });
+    const store = new ui.Store();
+    store.identity.set({ i2p_address: source.i2p_address, card: { sign_pk: source.sign_pk, dh_pk: source.dh_pk }, fingerprint: 'a'.repeat(64) });
+    const modal = new ui.IdentityModal(store, () => {});
+    document.body.append(modal.el);
+    const copy = [...modal.el.querySelectorAll('button')].find((button) => button.textContent === t('identity.copy_card'));
+    await tick();
+    assert.equal(copy.disabled, false, 'the browser destination is a writable relay');
+    copy.click(); await tick();
+    assert.equal(copied.length, 1);
+    assert.ok(qr.includes(copied[0]), 'QR and clipboard carry the same browser card');
+    assert.equal(ui.decodeCard(copied[0]).relay, source.relay);
+    assert.ok(!modal.el.textContent.includes(t('identity.could_not_generate_qr_code')));
+    modal.el.remove();
+  } finally {
+    Api.getRelayAddress = previous.address; Api.getRelayInfo = previous.info; Api.qrSvg = previous.qr;
+    if (previous.clipboard) Object.defineProperty(navigator, 'clipboard', previous.clipboard);
+    else delete navigator.clipboard;
+  }
+});
+
 test('locale choice respects saved preferences and handles unavailable storage', () => {
   assert.equal(ui.detectLang('ru', ['en-US']), 'ru');
   assert.equal(ui.detectLang('en', ['ru-RU']), 'en');

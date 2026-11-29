@@ -49,12 +49,19 @@ try {
       page.on('request', request => { if (!request.url().startsWith('http://127.0.0.1:')) external.push(request.url()); });
       if (mode === 'window-missing') await page.addInitScript(() => { globalThis.WebAssembly = undefined; });
       await page.goto(`http://127.0.0.1:${server.address().port}/browser.html`);
-      if (mode === 'worker-missing' || mode === 'compile-failed') await page.waitForSelector('#app .auth.err', { timeout: 30_000 });
-      else await page.waitForSelector('#app #create-name', { timeout: 30_000 });
+      if (mode === 'worker-missing' || mode === 'compile-failed') {
+        await page.waitForSelector('#app .wasm-failed', { timeout: 30_000 });
+        await page.locator('#app .wasm-detail summary').click();
+      } else await page.waitForSelector('#app #create-name', { timeout: 30_000 });
       const text = await page.locator('#app').innerText();
-      if (mode === 'worker-missing') assert.match(text, /WASM_API_UNAVAILABLE/);
-      else if (mode === 'compile-failed') assert.match(text, /WASM_INIT_FAILED, CompileError.*test unsupported module instruction/);
-      else assert.equal(await page.locator('#app .auth.err').count(), 0, text);
+      if (mode === 'worker-missing') {
+        assert.match(text, /WASM_API_UNAVAILABLE/);
+        assert.match(text, /JavaScript JIT/);
+        assert.match(text, /WebAssembly/);
+      } else if (mode === 'compile-failed') {
+        assert.match(text, /WASM_INIT_FAILED, CompileError.*test unsupported module instruction/);
+        assert.match(text, /JavaScript JIT/);
+      } else assert.equal(await page.locator('#app .wasm-failed').count(), 0, text);
       if (mode === 'normal' || mode === 'online-before-open') {
         const advance = page.locator('.salon-create .auth-actions .btn:not(.btn-ghost)');
         await page.locator('#create-name').fill('recovery');
@@ -76,7 +83,9 @@ try {
         if (mode === 'normal') await goOnline();
         await bootstrap;
       }
-      assert.doesNotMatch(text, /Lockdown Mode|WebAssembly is disabled/);
+      if (mode === 'normal' || mode === 'online-before-open') {
+        assert.doesNotMatch(text, /Lockdown Mode|WebAssembly is disabled/);
+      }
       assert.deepEqual(errors, []); assert.deepEqual(unhandled, []);
       assert.deepEqual(external, [], 'disabled hosting must not start a bridge or bootstrap download');
       console.log(`PASS ${mode}: ${mode.includes('worker') || mode.includes('failed') ? 'neutral error, settled RPC' : 'actual worker/WASM ready'}`);

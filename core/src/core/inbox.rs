@@ -409,11 +409,20 @@ impl Core {
             if let Some(frame) = payload.body.strip_prefix("gipny-call/1 ") {
                 if payload.origin_msg_id == 0 && payload.group.is_none() && frame.len() <= 8192
                     && now_ms().abs_diff(payload.sent_at) <= 30_000
-                    && self.db.get_contact(contact_id)?.is_some_and(|c| c.request_state == RequestState::None && c.trust != TrustLevel::Blocked)
                 {
-                    let _ = self.events.try_send(CoreEvent::CallFrame {
-                        contact_id, frame: frame.to_owned(), sent_at: payload.sent_at,
-                    });
+                    if let Some(contact) = self.db.get_contact(contact_id)? {
+                        if contact.trust != TrustLevel::Blocked && contact.request_state != RequestState::Incoming {
+                            // A call frame is the peer's answer to our
+                            // introduction: it confirms the contact is live.
+                            if contact.request_state == RequestState::Outgoing {
+                                self.db.set_contact_request_state(contact_id, RequestState::None)?;
+                                let _ = self.events.try_send(CoreEvent::ContactUpdated { contact_id });
+                            }
+                            let _ = self.events.try_send(CoreEvent::CallFrame {
+                                contact_id, frame: frame.to_owned(), sent_at: payload.sent_at,
+                            });
+                        }
+                    }
                 }
                 return Ok(());
             }

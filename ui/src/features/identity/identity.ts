@@ -33,8 +33,13 @@ export class IdentityModal {
     // where we actually collect. Without it they would have to already use the
     // same relay as us, which is what made one shared relay mandatory.
     let myRelay = '';
-    // Built-in relay not up yet: a card without a relay is one nobody can
-    // write to, so it is not shown and cannot be copied until there is one.
+    // Browser core hosts no relay of its own: its destination is the mailbox,
+    // and `get_relay_address` is the only source for it. Native core reports a
+    // ready hosted relay in `relayInfo`; keep that address as the fallback too
+    // so a card can be painted before the info event arrives.
+    let fallbackRelay = '';
+    // No writable relay at all: a card without one is one nobody can write to,
+    // so it is not shown and cannot be copied until there is one.
     let waiting = true;
     let sharedCard = '';
     const copyBtn = h('button', {
@@ -87,7 +92,9 @@ export class IdentityModal {
       paintQr(card);
     };
     const paintRelay = (info: RelayInfo | null): void => {
-      if (info) myRelay = info.hosted.state === 'ready' ? info.hosted.address.trim() : '';
+      const hosted = info?.hosted;
+      const hostedAddress = hosted?.state === 'ready' ? hosted.address.trim() : '';
+      myRelay = hostedAddress || fallbackRelay;
       waiting = !myRelay;
       cardNote.textContent = myRelay
         ? tr('identity.the_relay_address_in_this_card_is_valid')
@@ -96,7 +103,7 @@ export class IdentityModal {
     };
     updateCard();
     Api.getRelayAddress()
-      .then((r) => { myRelay = r.trim(); paintRelay(store.relayInfo.get()); })
+      .then((r) => { fallbackRelay = r.trim(); paintRelay(store.relayInfo.get()); })
       .catch(() => {});
     // The relay comes up while this window is open: the card fills in by itself.
     let shown = false;

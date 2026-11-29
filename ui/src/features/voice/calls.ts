@@ -5,6 +5,7 @@ import type { Store } from '../../app/state';
 import { h, avatar } from '../../app/view';
 import { t } from '../localization/i18n';
 import { supportsCapture, VoiceAudio, voiceTime } from './audio';
+import { VoiceDisguise } from './disguise';
 import { CALL_RATE, FRAME_SAMPLES, decodeAudio, encodeAudio, parsePacket, type CallPacket, type Kind } from './call-wire';
 
 const probeData = encodeAudio(new Int16Array(FRAME_SAMPLES));
@@ -30,6 +31,7 @@ class Session {
   firstProbeMs = 0;
   smoothedRtt = 0;
   readonly blocks: Int16Array[] = [];
+  readonly disguise = new VoiceDisguise();
   probeStart = 0;
   sends = 0;
   readonly pending = new Map<number, number>();
@@ -52,7 +54,7 @@ export class Calls {
 
   private eligible(peer: number): boolean {
     return supportsCapture() && this.store.view.get() === 'main'
-      && this.store.contacts.get().some(c => c.id === peer && c.request === 'none' && c.trust !== 2);
+      && this.store.contacts.get().some(c => c.id === peer && c.request !== 'incoming' && c.trust !== 2);
   }
 
   receive(peer: number, raw: string, at: number): void {
@@ -155,6 +157,7 @@ export class Calls {
       return focusVoiceDialog(h('div', { class: 'modal voice-panel voice-call-panel', role: 'dialog', 'aria-modal': true, 'aria-label': t('voice.call') },
         avatar(person.name, person.sign_pk), h('h2', {}, person.name),
         h('div', { class: 'voice-call-state' }, t('voice.call'), ' · I2P'), call.status, call.clock,
+        h('div', { class: 'hint' }, t('voice.disguised')),
         h('div', { class: 'voice-actions' }, answer, call.mute,
           h('button', { class: 'btn btn-danger voice-end', onClick: close }, t('voice.hangup')))), close);
     }, () => {
@@ -221,7 +224,8 @@ export class Calls {
       }
     }
     const count = Math.max(1, Math.min(3, Math.ceil(call.smoothedRtt / (250 * call.window))));
-    call.blocks.push(samples);
+    // Always on: the voice is disguised before it is packetized and encrypted.
+    call.blocks.push(call.disguise.process(samples));
     while (call.blocks.length > count) call.blocks.shift();
     if (call.blocks.length < count || call.pending.size >= call.window || call.sends >= call.window) return;
     const packet = new Int16Array(count * FRAME_SAMPLES);

@@ -316,7 +316,10 @@ export class ChatView extends View {
     const renderInputMode = (): void => {
       const consoleMode = !isGroup && store.isConsoleMode(target);
       const peer = store.contacts.get().find(c => c.id === target.id);
-      callButton.hidden = !supportsCapture() || peer?.request !== 'none' || peer.trust === 2;
+      // An outgoing contact is one whose card we added ourselves. Calls to
+      // them are allowed by both cores; only strangers (incoming requests)
+      // and blocked contacts must never see a call button.
+      callButton.hidden = !supportsCapture() || !peer || peer.request === 'incoming' || peer.trust === 2;
       this.el?.classList.toggle('console', consoleMode);
       this.promptEl.textContent = consoleMode ? '$' : '>';
       this.input.placeholder = placeholderFor(consoleMode);

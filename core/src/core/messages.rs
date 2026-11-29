@@ -261,7 +261,10 @@ impl Core {
     ) -> Result<()> {
         if frame.is_empty() || frame.len() > 8192 || lane > 3 { return Err(CoreError::State); }
         let contact = self.db.get_contact(contact_id)?.ok_or(CoreError::NotFound)?;
-        if contact.request_state != RequestState::None || contact.trust == TrustLevel::Blocked {
+        // Outgoing contacts are people whose card we added: their relay and
+        // keys are known, so a call may open the introduction. Only strangers
+        // who asked us first and blocked contacts are excluded.
+        if contact.request_state == RequestState::Incoming || contact.trust == TrustLevel::Blocked {
             return Err(CoreError::State);
         }
         let main = self.relay_for(&contact).await.ok_or(CoreError::State)?;

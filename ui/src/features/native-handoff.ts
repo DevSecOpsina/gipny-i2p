@@ -9,16 +9,23 @@ const handoffKey = 'gipny:native-handoff';
 const handoffTimeout = 1500;
 
 type ArchitectureHint = { architecture?: string; bitness?: string };
+type RelatedApp = { id?: string; platform?: string };
 type Device = Pick<Navigator, 'userAgent' | 'platform' | 'maxTouchPoints'> & {
   userAgentData?: {
     platform?: string;
     getHighEntropyValues?(keys: string[]): Promise<ArchitectureHint>;
   };
+  getInstalledRelatedApps?: () => Promise<RelatedApp[]>;
 };
+
+function ios(device: Device): boolean {
+  const system = [device.userAgentData?.platform, device.platform, device.userAgent].join(' ');
+  return /iPhone|iPad|iPod/i.test(system) || (/Mac/i.test(system) && device.maxTouchPoints > 1);
+}
 
 export function nativeDownload(device: Device, hint?: ArchitectureHint) {
   const system = [device.userAgentData?.platform, device.platform, device.userAgent].join(' ');
-  if (/iPhone|iPad|iPod|CrOS|Chrome ?OS/i.test(system) || (/Mac/i.test(system) && device.maxTouchPoints > 1)) return null;
+  if (ios(device) || /CrOS|Chrome ?OS/i.test(system)) return null;
   const arm64 = hint?.architecture ? hint.architecture === 'arm' && hint.bitness === '64' : /arm64|aarch64/i.test(system);
   const arm32 = hint?.architecture ? hint.architecture === 'arm' && hint.bitness === '32' : /armv[67]/i.test(system);
   if (/Android/i.test(system)) {
@@ -33,9 +40,25 @@ export function nativeDownload(device: Device, hint?: ArchitectureHint) {
   return null;
 }
 
-export function installNativeHandoff(): void {
-  const device: Device = navigator;
+/** Only a positive answer from the browser's related-apps API counts. A custom
+ * scheme attempt is a guess: it can be handled by anything, so it must not be
+ * presented as a confirmed installation. */
+export async function nativeInstalled(device: Device): Promise<boolean> {
+  try {
+    const apps = await device.getInstalledRelatedApps?.();
+    return !!apps?.some(app => /gipny/i.test(app.id ?? ''));
+  } catch { return false; }
+}
+
+/** One action only: install when there is no confirmed native app, open when
+ * there is. iOS has no native build and no usable handoff, so nothing is shown. */
+export async function installNativeHandoff(): Promise<void> {
+  const device = navigator as Device;
+  if (ios(device)) return;
   let build = nativeDownload(device);
+  if (!build) return;
+  let installed = await nativeInstalled(device);
+
   const launch = h('button', { type: 'button', class: 'btn native-handoff-launch' });
   const close = h('button', { type: 'button', class: 'native-handoff-close' }, '×');
   const dismiss = h('a', { href: '#native-prompt' });
@@ -44,41 +67,43 @@ export function installNativeHandoff(): void {
   const allBuilds = h('a', { class: 'native-all-builds', href: releases, rel: 'noreferrer', target: '_blank' });
   const card = h('aside', { id: 'native-prompt', 'aria-labelledby': prompt.id, hidden: true },
     h('div', { class: 'native-prompt-actions' }, dismiss, close), prompt, download, allBuilds);
-  const header = h('header', { class: 'native-handoff-bar' }, launch, card);
-  document.body.prepend(header);
+  const header = installed ? h('header', { class: 'native-handoff-bar' }, launch) : null;
+  if (header) document.body.prepend(header);
+  document.body.append(card);
+  let returnFocus: HTMLElement | null = null;
 
   function localize(): void {
-    launch.textContent = t('native.open');
+    launch.textContent = t(installed ? 'native.open' : 'native.install');
     close.setAttribute('aria-label', t('common.close'));
     dismiss.textContent = t('native.never');
-    prompt.textContent = t(build ? 'native.prompt' : 'native.no_build');
-    download.hidden = !build;
-    if (build) {
-      download.href = build.url;
-      download.textContent = t('native.download', { os: build.os, format: build.format });
-    } else download.removeAttribute('href');
+    prompt.textContent = t('native.prompt');
+    download.href = build!.url;
+    download.textContent = t('native.download', { os: build!.os, format: build!.format });
     allBuilds.textContent = t('native.all_builds');
   }
   localize();
   const unsubscribe = onLangChange(localize);
   device.userAgentData?.getHighEntropyValues?.(['architecture', 'bitness']).then(hint => {
-    build = nativeDownload(device, hint);
-    localize();
+    const next = nativeDownload(device, hint);
+    if (next) { build = next; localize(); }
   }).catch(() => { /* Continue with the locally reported platform. */ });
 
   // A manual popover leaves the messenger interactive and preserves the
   // focused field on startup. Older supported browsers use the same inline card.
-  const supportsPopover = typeof card.showPopover === 'function';
-  if (supportsPopover) card.setAttribute('popover', 'manual');
+  if (typeof card.showPopover === 'function') card.setAttribute('popover', 'manual');
   function showCard(): void {
+    if (card.hidden && document.activeElement instanceof HTMLElement) returnFocus = document.activeElement;
     card.hidden = false;
-    if (supportsPopover) card.showPopover();
+    card.showPopover?.();
   }
   function hideCard(): void {
     const restoreFocus = card.contains(document.activeElement);
-    if (supportsPopover && !card.hidden) card.hidePopover();
+    if (!card.hidden) card.hidePopover?.();
     card.hidden = true;
-    if (restoreFocus) launch.focus({ preventScroll: true });
+    if (restoreFocus) {
+      const target = header ? launch : returnFocus?.isConnected ? returnFocus : document.querySelector<HTMLElement>('#app input, #app button');
+      target?.focus({ preventScroll: true });
+    }
   }
   close.onclick = hideCard;
   dismiss.onclick = event => {
@@ -114,7 +139,7 @@ export function installNativeHandoff(): void {
     endAttempt();
     try { window.sessionStorage.removeItem(handoffKey); } catch { /* Storage may be disabled. */ }
     showCard();
-    if (document.activeElement === launch) (build ? download : allBuilds).focus();
+    if (document.activeElement === launch) download.focus();
   }
   function onFocus(): void {
     if (waitingForFocus && document.visibilityState === 'visible') fallback();
@@ -122,6 +147,7 @@ export function installNativeHandoff(): void {
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('focus', onFocus);
   launch.onclick = () => {
+    if (!installed) { showCard(); return; }
     endAttempt();
     hideCard();
     timer = window.setTimeout(() => {
@@ -136,14 +162,15 @@ export function installNativeHandoff(): void {
 
   let suppressed = false;
   try { suppressed = window.localStorage.getItem(hideKey) !== null; } catch { /* Storage may be disabled. */ }
-  try { suppressed ||= window.sessionStorage.getItem(handoffKey) === '1'; } catch { /* Same for tab storage. */ }
-  if (!suppressed) showCard();
+  try { suppressed ||= window.sessionStorage.getItem(handoffKey) === '1' && installed; } catch { /* Same for tab storage. */ }
+  if (!installed && !suppressed) showCard();
   window.addEventListener('pagehide', () => {
     leftPage();
     unsubscribe();
     window.removeEventListener('keydown', closeOnEscape, true);
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('focus', onFocus);
-    header.remove();
+    header?.remove();
+    card.remove();
   }, { once: true });
 }
