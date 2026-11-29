@@ -42,9 +42,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libboost-dev libboost-program-options-dev libssl-dev zlib1g-dev
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.100.1'
+      - uses: dtolnay/rust-toolchain@1.93.1
       - uses: Swatinem/rust-cache@v2
         with:
           # only main writes it — see .github/workflows/README.md
@@ -97,9 +95,7 @@ jobs:
           echo "I2P_EMBED_INCLUDE_DIRS=$b/include:$o/include" >> "$GITHUB_ENV"
           echo "I2P_EMBED_LIB_DIRS=$b/lib:$o/lib" >> "$GITHUB_ENV"
           echo "I2P_EMBED_STATIC_LIBS=boost_program_options,ssl,crypto" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.100.1'
+      - uses: dtolnay/rust-toolchain@1.93.1
       - name: build
         run: cargo build --release -p i2p-embed --tests
       - name: links nothing outside the OS
@@ -160,9 +156,7 @@ jobs:
       - name: boost and OpenSSL from vcpkg
         shell: bash
         run: .github/scripts/vcpkg-i2p-deps.sh "$RUNNER_TEMP/vcpkg-installed" '${{ matrix.arch }}'
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.100.1'
+      - uses: dtolnay/rust-toolchain@1.93.1
       - name: build
         shell: bash
         run: cargo build --locked --release -p i2p-embed --tests
@@ -265,10 +259,8 @@ jobs:
             "$NM" --dynamic --defined-only "$LIB" | grep -q "$sym" || { echo "libi2pd.so does not export $sym"; exit 1; }
           done
           mkdir -p prebuilt && cp "$LIB" prebuilt/ && ls -lh prebuilt/libi2pd.so
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.100.1'
-          targets: aarch64-linux-android
+      - uses: dtolnay/rust-toolchain@1.93.1
+        with: { targets: aarch64-linux-android }
       - name: link a Rust binary against it
         run: |
           tc="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -299,9 +291,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libboost-dev libboost-program-options-dev libssl-dev zlib1g-dev
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.100.1'
+      - uses: dtolnay/rust-toolchain@1.93.1
       - name: build
         env:
           I2P_EMBED_STATIC_LIBS: boost_program_options
@@ -352,9 +342,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libboost-dev libboost-program-options-dev libssl-dev zlib1g-dev
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.100.1'
+      - uses: dtolnay/rust-toolchain@1.93.1
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -425,9 +413,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libboost-dev libboost-program-options-dev libssl-dev zlib1g-dev
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.100.1'
+      - uses: dtolnay/rust-toolchain@1.93.1
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}

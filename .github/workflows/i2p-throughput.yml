@@ -58,9 +58,7 @@ jobs:
           test "$(git -C third_party/i2pd rev-parse HEAD)" = "$pin"
           python3 i2p-embed/check-source.py
           python3 .github/scripts/build-provenance.py locks
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.100.1'
+      - uses: dtolnay/rust-toolchain@1.93.1
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}

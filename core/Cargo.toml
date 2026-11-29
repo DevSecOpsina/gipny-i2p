@@ -65,7 +65,7 @@ rodio = { version = "0.23", default-features = false, features = ["wav", "playba
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Security_Credentials_UI", "Win32_System_WinRT"] }
-windows-future = "0.100"
+windows-future = "0.3"
 
 windows-sys = { version = "0.61", features = [
     "Win32_System_Diagnostics_Debug",
