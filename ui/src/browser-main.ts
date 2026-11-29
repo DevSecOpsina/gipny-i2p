@@ -25,4 +25,6 @@ window.addEventListener('gipny-unlock-passkey', event => {
 const { installNativeHandoff } = await import('./features/native-handoff');
 installNativeHandoff();
 await import('./main');
-if ('serviceWorker' in navigator) void navigator.serviceWorker.register(new URL('browser-sw.js', document.baseURI), { scope: './' });
+// WebKit can fail module worker loads when a ServiceWorker controls the page.
+const webkit = typeof navigator !== 'undefined' && /AppleWebKit/.test(navigator.userAgent) && !/(Chrome|Chromium|Edg|OPR|Android)/.test(navigator.userAgent);
+if (!webkit && 'serviceWorker' in navigator) void navigator.serviceWorker.register(new URL('browser-sw.js', document.baseURI), { scope: './' });

@@ -44,6 +44,12 @@ const log = [];
 const say = (line) => { log.push(line); console.log(line); };
 const udd = mkdtempSync(join(tmpdir(), 'gipny-webkit-'));
 const context = await webkit.launchPersistentContext(udd, { headless: true, viewport: { width: 390, height: 844 } });
+// Module workers served through a controlling ServiceWorker hit a WebKit
+// access-control bug in Playwright; the smoke tests the app flow, not SW caching.
+await context.addInitScript(() => {
+  const noop = { then: (resolve) => { resolve?.({ scope: '/', unregister: async () => true, update: async () => {} }); return noop; }, catch: () => noop };
+  Object.defineProperty(navigator, 'serviceWorker', { value: { register: () => noop, getRegistration: async () => undefined, getRegistrations: async () => [], ready: new Promise(() => {}), controller: null, addEventListener() {}, removeEventListener() {} }, configurable: true });
+});
 const page = await context.newPage();
 const pageErrors = [];
 page.on('pageerror', e => { pageErrors.push(e.message); say(`  [pageerror] ${e.message}`); });
