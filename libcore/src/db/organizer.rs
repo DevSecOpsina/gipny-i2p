@@ -168,63 +168,101 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device_binding::{self as binding, BindingError, DeviceKeyProvider};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    use zeroize::Zeroizing;
+
+    struct MemoryCredentials(Mutex<HashMap<String, [u8; 32]>>);
+    impl DeviceKeyProvider for MemoryCredentials {
+        fn kind(&self) -> &'static str { "organizer-test-memory-v2" }
+        fn seal(&self, id: &str, secret: &[u8; 32]) -> binding::Result<Vec<u8>> {
+            self.0.lock().unwrap().insert(id.to_string(), *secret);
+            Ok(Vec::new())
+        }
+        fn unseal(&self, id: &str, wrapped: &[u8]) -> binding::Result<Zeroizing<[u8; 32]>> {
+            if !wrapped.is_empty() { return Err(BindingError::InvalidMetadata); }
+            self.0.lock().unwrap().get(id).map(|key| Zeroizing::new(*key)).ok_or(BindingError::MissingCredential)
+        }
+        fn delete(&self, id: &str) -> binding::Result<()> {
+            self.0.lock().unwrap().remove(id);
+            Ok(())
+        }
+    }
 
     #[test]
     fn notebook_and_references_survive_unlock_and_follow_the_source() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = crate::Vault::create_with_params(
-            dir.path(),
-            "organizer password",
-            None,
-            crate::DuressMode::Wipe,
-            10,
-            crate::security::ArgonParams {
-                m: 8192,
-                t: 1,
-                p: 1,
+        // Vault creation needs a device-credential provider; use the crate's
+        // thread-local test provider so the test is independent of the host OS
+        // keychain (macOS CI has none).
+        binding::with_test_provider(
+            Arc::new(MemoryCredentials(Mutex::new(HashMap::new()))),
+            || {
+                let dir = tempfile::tempdir().unwrap();
+                let vault = crate::Vault::create_with_params(
+                    dir.path(),
+                    "organizer password",
+                    None,
+                    crate::DuressMode::Wipe,
+                    10,
+                    crate::security::ArgonParams {
+                        m: 8192,
+                        t: 1,
+                        p: 1,
+                    },
+                )
+                .unwrap();
+                let crate::UnlockOutcome::Primary(key) = vault.unlock("organizer password").unwrap() else {
+                    panic!()
+                };
+                let path = dir.path().join("profile.db");
+                let db = Db::open(&path, &key).unwrap();
+                db.configure_dm_identity(&[9; 32]).unwrap();
+                let peer = db
+                    .add_contact(&[1; 32], &[2; 32], "", "Alice", None)
+                    .unwrap();
+                let attachment = db
+                    .save_note(
+                        "private file caption",
+                        Some(("offline.txt", b"offline file content")),
+                    )
+                    .unwrap();
+                db.save_note("https://example.org/private", None).unwrap();
+                // An incoming letter carries the sender's origin; deletion needs it.
+                let msg = db
+                    .insert_message_with_origin(
+                        peer,
+                        Direction::In,
+                        "private source",
+                        now_ms(),
+                        None,
+                        &[],
+                        Some(41),
+                    )
+                    .unwrap();
+                db.save_message_reference(msg, None).unwrap();
+                db.save_message_reference(msg, None).unwrap();
+                db.save_message_reference(msg, Some(now_ms() + 60_000))
+                    .unwrap();
+                drop(db);
+                let bytes = std::fs::read(&path).unwrap();
+                assert!(!bytes.windows(7).any(|w| w == b"private" || w == b"offline"));
+                let db = Db::open(&path, &key).unwrap();
+                assert_eq!(
+                    db.personal_file(attachment).unwrap(),
+                    b"offline file content"
+                );
+                assert_eq!(db.list_personal_items("notebook").unwrap().len(), 3);
+                assert_eq!(
+                    db.list_personal_items("reminder").unwrap()[0].message_id,
+                    Some(msg)
+                );
+                db.delete_dm_message(msg).unwrap();
+                assert_eq!(db.list_personal_items("notebook").unwrap().len(), 2);
+                assert!(db.list_personal_items("reminder").unwrap().is_empty());
+                assert!(db.save_message_reference(msg, None).is_err());
             },
-        )
-        .unwrap();
-        let crate::UnlockOutcome::Primary(key) = vault.unlock("organizer password").unwrap() else {
-            panic!()
-        };
-        let path = dir.path().join("profile.db");
-        let db = Db::open(&path, &key).unwrap();
-        db.configure_dm_identity(&[9; 32]).unwrap();
-        let peer = db
-            .add_contact(&[1; 32], &[2; 32], "", "Alice", None)
-            .unwrap();
-        let attachment = db
-            .save_note(
-                "private file caption",
-                Some(("offline.txt", b"offline file content")),
-            )
-            .unwrap();
-        db.save_note("https://example.org/private", None).unwrap();
-        let msg = db
-            .insert_message(peer, Direction::In, "private source", now_ms(), None, &[])
-            .unwrap();
-        db.save_message_reference(msg, None).unwrap();
-        db.save_message_reference(msg, None).unwrap();
-        db.save_message_reference(msg, Some(now_ms() + 60_000))
-            .unwrap();
-        drop(db);
-        let bytes = std::fs::read(&path).unwrap();
-        assert!(!bytes.windows(7).any(|w| w == b"private" || w == b"offline"));
-        let db = Db::open(&path, &key).unwrap();
-        assert_eq!(
-            db.personal_file(attachment).unwrap(),
-            b"offline file content"
         );
-        assert_eq!(db.list_personal_items("notebook").unwrap().len(), 3);
-        assert_eq!(
-            db.list_personal_items("reminder").unwrap()[0].message_id,
-            Some(msg)
-        );
-        db.delete_dm_message(msg).unwrap();
-        assert_eq!(db.list_personal_items("notebook").unwrap().len(), 2);
-        assert!(db.list_personal_items("reminder").unwrap().is_empty());
-        assert!(db.save_message_reference(msg, None).is_err());
     }
 
     #[test]
