@@ -14,7 +14,7 @@
  *   scene = list | chat | console | settings | identity | add-contact | agent | auth | boot
  *           | select (stay on the profile list) | unlock (stay on the passphrase)
  *   theme = light | dark
- *   lang = en | ru | uk | de | km | vi | hi | zh
+ *   lang = en | ru | uk | de | km | vi | hi | zh | es
  *   update = available | current | no_release | staged | error (also CheckResult statuses)
  *   platform = android   simulate the system installer handoff
  *   demo = 1   presentable fixtures for screenshots (dev/demo.ts)
@@ -188,6 +188,7 @@ if (params.get('demo') === '1') {
 }
 
 let avatars = '{}';
+const privateNotes = new Map<number, string>();
 const updates = previewUpdates(params.get('update') ?? 'current', event => emit('core_event', event), params.get('platform') === 'android');
 
 mockWindows('main');
@@ -240,6 +241,13 @@ mockIPC(async (cmd, payload) => {
     case 'link_stats': return num(a, 'contactId') === 2
       ? { our_hops: 3, their_hops: 3, padded: true, route: 'archive', rtt_ms: null }
       : { our_hops: 3, their_hops: 3, padded: true, route: 'relay', rtt_ms: 1840 };
+    case 'get_contact_note': return privateNotes.get(num(a, 'id')) ?? '';
+    case 'save_contact_note': {
+      const id = num(a, 'id');
+      if ((privateNotes.get(id) ?? '') !== a?.expected) return false;
+      privateNotes.set(id, String(a.note));
+      return true;
+    }
     case 'get_contact': return contacts.find((c) => c.id === num(a, 'id')) ?? null;
     case 'list_groups': return groups;
     case 'list_group_members': return members;
@@ -288,8 +296,12 @@ const byText = (root: string, text: string | RegExp): HTMLElement | undefined =>
 
 async function drive(): Promise<void> {
   if (scene === 'auth' || scene === 'select') return;
-  // profile-select → unlock → main
-  (await waitFor(() => byText('.auth-card button', /\bops$/)))?.click();
+  // profile-select → unlock → main. On a single-profile machine the app
+  // auto-selects the profile and shows the password field, so the profile
+  // button may never exist; wait for either instead of burning a full timeout.
+  const entry = await waitFor(() => document.querySelector<HTMLInputElement>('.auth-card input[type="password"]')
+    ?? byText('.auth-card button', /\bops$/) ?? null, 2000);
+  if (entry && entry.tagName === 'BUTTON') (entry as HTMLElement).click();
   if (scene === 'unlock') return;
   const pass = await waitFor(() => document.querySelector<HTMLInputElement>('.auth-card input[type="password"]'));
   if (pass) {
