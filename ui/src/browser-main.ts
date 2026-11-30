@@ -9,7 +9,7 @@ Object.defineProperty(globalThis, '__gipnyClient', { value: client, configurable
 // commands that need networking wait on the client's configuration barrier.
 void client.prepare().catch(() => { /* The ordinary auth path reports failures. */ });
 window.addEventListener('online', () => { void client.reconnect().catch(() => {}); });
-window.addEventListener('pagehide', () => { client.terminate(); clearBrowserFiles(); document.getElementById('app')?.replaceChildren(); });
+window.addEventListener('pagehide', () => { client.dispose(); clearBrowserFiles(); document.getElementById('app')?.replaceChildren(); });
 window.addEventListener('pageshow', event => { if (event.persisted) window.dispatchEvent(new Event('gipny-browser-locked')); });
 window.addEventListener('gipny-browser-locked', () => { window.location.reload(); });
 // The shared authentication/settings views call these after a user gesture,

@@ -9,6 +9,7 @@ use crate::{err, hex};
 #[derive(Serialize)]
 pub(crate) struct VaultStatus {
     pub(crate) exists: bool,
+    pub(crate) pin_available: bool,
     pub(crate) unlocked: bool,
 }
 
@@ -92,6 +93,7 @@ pub(crate) struct MessageDto {
     pub(crate) peer_events: Vec<gipny_libcore::db::PeerEvent>,
     pub(crate) buttons: Option<Vec<Vec<ButtonDto>>>,
     pub(crate) reply_to: Option<i64>,
+    pub(crate) changes: Vec<InteractionDto>,
     /// Console framing: a command, its output, or an agent-mode marker.
     pub(crate) console: Option<ConsoleDto>,
 }
@@ -104,15 +106,34 @@ pub(crate) struct ConsoleDto {
     pub(crate) truncated: bool,
 }
 
+#[derive(Serialize)]
+pub(crate) struct InteractionDto {
+    body: String,
+    outgoing: bool,
+    sender_sign_pk: Option<String>,
+    sent_at: i64,
+    expires_at: Option<i64>,
+}
+
 /// Per-message extras kept beside the row: inline buttons and console frames.
 pub(crate) fn attach_extras(
     db: &gipny_libcore::db::Db,
     dtos: &mut [MessageDto],
 ) -> Result<(), String> {
     let ids: Vec<i64> = dtos.iter().map(|d| d.id).collect();
+    let mut changes = std::collections::HashMap::<i64, Vec<InteractionDto>>::new();
+    for change in db.interaction_replies(&ids).map_err(err)? {
+        if let Some(parent) = change.reply_to {
+            changes.entry(parent).or_default().push(InteractionDto {
+                body: change.body, outgoing: matches!(change.direction, gipny_libcore::db::Direction::Out),
+                sender_sign_pk: change.sender_sign_pk.as_deref().map(hex), sent_at: change.sent_at, expires_at: change.expires_at,
+            });
+        }
+    }
     let map = db.load_buttons_batch(&ids).map_err(err)?;
     let consoles = db.load_settings_batch("console_", &ids).map_err(err)?;
     for dto in dtos.iter_mut() {
+        dto.changes = changes.remove(&dto.id).unwrap_or_default();
         dto.delete_pending =
             dto.deleted_at.is_some() && db.dm_delete_pending(dto.id).map_err(err)?;
         if dto.deleted_at.is_some() {
@@ -172,6 +193,7 @@ impl From<Message> for MessageDto {
             peer_events: Vec::new(),
             buttons: None,
             reply_to: m.reply_to,
+            changes: Vec::new(),
             console: None,
         }
     }
@@ -239,6 +261,7 @@ pub(crate) struct AttachmentDto {
 
 #[derive(Serialize)]
 pub(crate) struct MediaItemDto {
+    pub(crate) spoiler: bool,
     pub(crate) id: i64,
     pub(crate) message_id: i64,
     pub(crate) name: String,

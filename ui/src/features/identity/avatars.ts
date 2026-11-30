@@ -26,11 +26,35 @@ const ROWS = 4;
 
 let choices: Record<string, string> = {};
 const listeners = new Set<() => void>();
+let session = 0;
+let loading: Promise<void> | undefined;
+let writes = Promise.resolve();
+
+function readChoices(): Promise<void> {
+  const generation = session;
+  return loading ??= Api.getAvatarChoices().then(value => {
+    if (generation !== session) return;
+    choices = value;
+    listeners.forEach(fn => fn());
+  }).catch(error => {
+    if (generation === session) loading = undefined;
+    throw error;
+  });
+}
 
 /** Load the saved picks once the vault is open; repaints whoever listens. */
-export async function loadAvatarChoices(): Promise<void> {
-  choices = await Api.getAvatarChoices();
-  listeners.forEach((l) => l());
+export function loadAvatarChoices(): () => void {
+  const generation = ++session;
+  choices = {};
+  loading = undefined;
+  // A temporary read failure can be retried when the user makes a choice.
+  void readChoices().catch(() => {});
+  return () => {
+    if (session !== generation) return;
+    session++;
+    choices = {};
+    loading = undefined;
+  };
 }
 
 export function onAvatarsChanged(fn: () => void): () => void {
@@ -54,13 +78,43 @@ export function isPicked(seed: string): boolean {
   return choices[seed] !== undefined;
 }
 
-/** `index` null goes back to the random default. */
-export async function setAvatar(seed: string, index: number | null): Promise<void> {
-  const next = { ...choices };
-  if (index == null) delete next[seed]; else next[seed] = String(index);
-  choices = next;
-  listeners.forEach((l) => l());
-  await Api.setAvatarChoices(next);
+export function avatarPhoto(seed: string): string | undefined {
+  const value = choices[seed];
+  return typeof value === 'string' && value.length < 64 * 1024 &&
+    /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(value) ? value : undefined;
+}
+
+/** Serialize updates so two open pickers cannot replace each other's changes. */
+export function setAvatar(seed: string, choice: number | string | null): Promise<void> {
+  const generation = session;
+  const write = writes.then(async () => {
+    if (session !== generation) return;
+    await readChoices();
+    if (session !== generation) return;
+    const next = { ...choices };
+    if (choice == null) delete next[seed];
+    else next[seed] = String(choice);
+    await Api.setAvatarChoices(next);
+    if (session !== generation) return;
+    choices = next;
+    listeners.forEach(fn => fn());
+  });
+  writes = write.catch(() => {});
+  return write;
+}
+
+export function paintPersonAvatar(el: HTMLElement, seed: string): void {
+  const photo = avatarPhoto(seed);
+  if (photo) {
+    el.classList.add('avatar-pic');
+    el.style.backgroundImage = `url("${photo}")`;
+    el.style.backgroundPosition = 'center';
+    el.style.backgroundSize = 'cover';
+  } else {
+    el.style.removeProperty('background-image');
+    el.style.removeProperty('background-size');
+    paintAvatar(el, avatarIndex(seed));
+  }
 }
 
 /** Paint tile `index` of the sprite as `el`'s background. */

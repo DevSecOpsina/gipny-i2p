@@ -1,3 +1,6 @@
+mod quick_pin;
+pub use quick_pin::valid_quick_pin;
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

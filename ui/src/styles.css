@@ -669,6 +669,16 @@ a:hover { text-decoration: underline; }
   max-width: 92%;
   min-width: 50%;
 }
+.rich-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 4px;
+}
+.rich-controls > :is(.hint, strong, .stack) { width: 100%; overflow-wrap: anywhere; }
+.rich-controls button[aria-pressed="true"] { border-color: var(--phosphor); }
+.thread-message { overflow-wrap: anywhere; }
 .msg-row {
   display: flex;
   gap: 10px;
@@ -1821,7 +1831,9 @@ a { color: var(--phosphor); }
 .icon-btn-accent { background: var(--accent); color: #fff; font-size: 22px; }
 .icon-btn .ico { width: 22px; height: 22px; }
 .icon-btn-accent:hover { background: var(--accent-hover); color: #fff; }
-.sidebar-search-wrap { padding: 0 12px 8px; }
+.sidebar-search-wrap { display: flex; align-items: center; gap: 4px; padding: 0 12px 8px; }
+.sidebar-search-wrap .sidebar-search { min-width: 0; }
+.sidebar-search-wrap [aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
 .sidebar-search {
   width: 100%;
   height: 36px;
@@ -1901,6 +1913,7 @@ a { color: var(--phosphor); }
 .contact-pin { font-size: 11px; opacity: 0.7; }
 .contact.request { align-items: flex-start; cursor: default; background: var(--accent-soft); margin: 2px 0 4px; }
 .contact.request:hover { background: var(--accent-soft); }
+.request-groups { white-space: normal; overflow-wrap: anywhere; }
 .request-actions { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 .request-actions .icon-btn { width: 36px; height: 36px; font-size: 18px; }
 
@@ -2124,6 +2137,7 @@ button.contact { width: 100%; text-align: start; }
   color: transparent;
 }
 .avatar-picker { margin-bottom: 14px; }
+.avatar-upload { gap: 10px; margin-bottom: 10px; align-items: center; }
 .avatar-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 8px; }
 .avatar-choice { width: 100%; height: auto; aspect-ratio: 1; border: none; padding: 0; cursor: pointer; transition: transform 0.12s; }
 .avatar-choice:hover { transform: scale(1.06); }
@@ -3010,3 +3024,8 @@ button { overflow-wrap: anywhere; }
 .i2phone-panel[hidden] { display: none; }
 .i2phone-panel header { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; }
 .i2phone-panel iframe { flex: 1; width: 100%; min-height: 0; border: 0; }
+
+.organizer-entry { padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.organizer-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.organizer-reminders:empty { display: none; }
+.organizer-reminders { flex: none; max-height: 7rem; overflow-y: auto; }

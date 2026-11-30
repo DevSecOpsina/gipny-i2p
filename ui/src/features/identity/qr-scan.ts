@@ -1,3 +1,4 @@
+import { loadBitmap } from './image-file';
 import { errorText } from '../../app/error-text';
 import { t as tr } from '../localization/i18n';
 import jsQR from 'jsqr';
@@ -309,34 +310,4 @@ export function scanQrInFile(
     }
     onError(tr('qr_scan.no_qr_code_found_in_this_image'));
   })();
-}
-
-/** A picture as something drawable, with its EXIF orientation already applied.
- *
- * `createImageBitmap` reads the file without putting an element in the document
- * and can be told to honour the orientation; the `<img>` path is for webviews
- * that predate it. */
-async function loadBitmap(
-  file: File,
-): Promise<{ source: CanvasImageSource; width: number; height: number }> {
-  if (typeof createImageBitmap === 'function') {
-    try {
-      const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
-      if (bmp.width > 0 && bmp.height > 0) {
-        return { source: bmp, width: bmp.width, height: bmp.height };
-      }
-    } catch { /* not a format it will take; try the DOM path */ }
-  }
-  const url = URL.createObjectURL(file);
-  try {
-    const img = new Image();
-    await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = () => reject(new Error(tr('qr_scan.could_not_decode_image')));
-      img.src = url;
-    });
-    return { source: img, width: img.naturalWidth, height: img.naturalHeight };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
 }

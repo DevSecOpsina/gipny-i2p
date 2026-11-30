@@ -345,6 +345,34 @@ mod tests {
     }
 
     #[test]
+    fn quick_pin_requires_a_password_each_boot_and_after_five_failed_attempts() {
+        use sha2::Digest;
+        let directory = tempfile::tempdir().unwrap();
+        with_test_provider(Arc::new(FakeOs::default()), || {
+            let vault = Vault::create_with_params(directory.path(), "test password", None, DuressMode::Wipe, 0, params()).unwrap();
+            let crate::security::UnlockOutcome::Primary(master) = vault.unlock("test password").unwrap() else { panic!() };
+            let first = [1; 32];
+            let next = [2; 32];
+            vault.arm_quick_pin(&master, &first, Some("546210")).unwrap();
+            let reopened = Vault::open(directory.path()).unwrap();
+            assert!(reopened.pin_available(&first));
+            assert!(!reopened.pin_available(&next));
+            assert!(reopened.unlock_quick_pin(&next, "546210").is_err());
+            let unlocked = reopened.unlock_quick_pin(&first, "546210").unwrap();
+            let expected = sha2::Sha256::digest(&master.expose().unwrap()[..]);
+            assert_eq!(expected, sha2::Sha256::digest(&unlocked.expose().unwrap()[..]));
+            for _ in 0..5 { assert!(reopened.unlock_quick_pin(&first, "999999").is_err()); }
+            assert!(!vault.pin_available(&first));
+            assert!(vault.unlock_quick_pin(&first, "546210").is_err());
+            vault.arm_quick_pin(&master, &next, None).unwrap();
+            assert!(vault.unlock_quick_pin(&next, "546210").is_ok());
+            assert!(!vault.pin_available(&first));
+            vault.clear_pin_ticket().unwrap();
+            assert!(!vault.pin_available(&next));
+        });
+    }
+
+    #[test]
     fn raw_copy_to_another_os_cannot_open_and_missing_credential_never_counts_or_wipes() {
         let original = tempfile::tempdir().unwrap();
         let copied = tempfile::tempdir().unwrap();

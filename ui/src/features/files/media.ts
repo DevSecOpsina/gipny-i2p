@@ -64,6 +64,10 @@ export class MediaModal {
       : tr('media.file_count', { n: items.length });
     this.grid.replaceChildren();
     for (const it of items) {
+      if (it.spoiler) {
+        this.grid.append(h('button', { type: 'button', class: 'media-tile', onClick: () => this.openInChat(it) }, tr('rich.spoiler')));
+        continue;
+      }
       const mime = mimeFromName(it.name);
       const isImage = mime.startsWith('image/') && (isTauri || it.size <= 32 * 1024 * 1024);
       const tile = h('div', {

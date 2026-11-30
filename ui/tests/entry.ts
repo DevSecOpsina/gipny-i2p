@@ -31,3 +31,4 @@ export * from '../src/features/messaging/actions';
 export * from '@tauri-apps/api/mocks';
 
 export * from '../src/features/files/browser-files';
+export * from '../src/features/messaging/rich-message';

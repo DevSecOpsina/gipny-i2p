@@ -43,6 +43,19 @@ function setup() {
   return { backend, peer, group, forgotten, rpc: (cmd, args) => backend.invoke(cmd, args) };
 }
 
+test('private notes use local profile storage and never enter a contact or outbox', async () => {
+  const { backend, rpc, peer } = setup();
+  const key = { id: peer.id, signPk: peer.sign_pk };
+  assert.equal(await rpc('get_contact_note', key), '');
+  assert.equal(await rpc('save_contact_note', { ...key, expected: '', note: 'private text' }), true);
+  assert.equal(await rpc('save_contact_note', { ...key, expected: '', note: 'stale' }), false);
+  assert.equal(await rpc('get_contact_note', key), 'private text');
+  assert.equal(JSON.stringify(await rpc('list_contacts')).includes('private text'), false);
+  assert.equal(backend.state.outbox.length, 0);
+  await rpc('delete_contact', { id: peer.id });
+  assert.equal(backend.state.contactNotes?.[peer.id], undefined);
+});
+
 test('callbacks use the original ID and send group responses only to the author', async () => {
   const { backend, rpc, peer, group } = setup();
   await rpc('press_button', { contactId: 1, messageId: 2, callbackData: 'next' });
@@ -120,4 +133,120 @@ test('link statistics reflect an authenticated message receipt and a returning p
   const stats = await rpc('link_stats', { contactId: 1 });
   assert.ok(stats.rtt_ms >= 123 && stats.rtt_ms < 600000);
   assert.equal((await rpc('link_stats')).rtt_ms, null);
+});
+
+test('manual unread marks survive empty direct and group conversations and clear independently', async () => {
+  const { backend, rpc, group } = setup();
+  backend.state.messages = [];
+  await rpc('mark_read', { contactId: 1, unread: true });
+  await rpc('mark_group_read', { groupId: group, unread: true });
+  assert.equal(await rpc('unread_count', { contactId: 1 }), 1);
+  assert.equal(await rpc('group_unread_count', { groupId: group }), 1);
+  await rpc('mark_read', { contactId: 1 });
+  assert.equal(await rpc('unread_count', { contactId: 1 }), 0);
+  assert.equal(await rpc('group_unread_count', { groupId: group }), 1);
+});
+
+test('silent send is encoded on each selected outgoing letter only', async () => {
+  const { backend, rpc, group } = setup();
+  backend.prepareFiles = async () => [];
+  for (const [cmd, args, silent] of [
+    ['send_message', { contactId: 1 }, true], ['send_group_message', { groupId: group }, true],
+    ['send_message', { contactId: 1 }, false],
+  ]) {
+    await rpc(cmd, { ...args, body: 'text', silent });
+    assert.equal(backend.state.outbox.at(-1).payload.notify_sound, silent ? 'silent' : null);
+  }
+});
+
+test('history folds authenticated reply changes without consuming page slots or crossing chats', async () => {
+  const { backend, rpc, peer, group } = setup();
+  const parent = backend.state.messages[1], body = 'GIPNY/1! {"kind":"vote","item":0,"seq":1,"nonce":"00000000000000000000000000000001"}';
+  backend.state.messages.push(
+    { ...parent, id: 4, body: 'reply in thread', reply_to: parent.id },
+    { ...parent, id: 5, sender_sign_pk: peer.sign_pk, body, reply_to: parent.id },
+    { ...parent, id: 6, body, reply_to: parent.id, expires_at: Date.now() - 1 },
+    { ...backend.state.messages[0], id: 7, body, reply_to: parent.id },
+    { ...parent, id: 8, body, reply_to: parent.id, deleted_at: Date.now() },
+  );
+  const rows = await rpc('list_group_messages', { groupId: group, limit: 2 });
+  assert.deepEqual(rows.map(row => row.id), [4, 3]);
+  assert.deepEqual(rows[1].changes.map(row => row.sender_sign_pk), [peer.sign_pk]);
+  assert.equal(await rpc('message_position', { groupId: group, messageId: parent.id }), 1);
+  assert.deepEqual((await rpc('message_thread', { messageId: 4, afterId: 0, limit: 5 })).map(x => x.id), [3, 4]);
+  parent.expires_at = Date.now() - 1;
+  assert.deepEqual(await rpc('message_thread', { messageId: 3, afterId: 0, limit: 5 }), []);
+});
+
+test('private notes, bookmarks and reminders stay inside one profile and reflect deletion and expiry', async () => {
+  const { backend, rpc } = setup(), profile = 'example';
+  backend.storage.name = profile;
+  backend.state.nextId = 10;
+  const notebook = () => rpc('list_personal_items', { profile, section:'notebook' });
+  const reminders = () => rpc('list_personal_items', { profile, section:'reminder' });
+  const dueAt = Date.now() + 60000;
+  await rpc('save_personal_note', { profile, body:'my private link' });
+  for (const messageId of [2,3]) {
+    await rpc('save_message_reference', {profile,messageId});
+    await rpc('save_message_reference', {profile,messageId,dueAt});
+    await rpc('save_message_reference', {profile,messageId,dueAt:dueAt+1});
+  }
+  assert.equal((await notebook()).length,3);
+  assert.equal((await reminders()).length,2);
+  assert.equal(backend.state.outbox.length,0);
+  assert.ok(backend.state.personalItems.filter(i => i.messageId).every(i => i.body === ''));
+  backend.state.messages[0].deleted_at = Date.now();
+  backend.state.messages[1].expires_at = Date.now()-1;
+  assert.equal((await notebook()).length,1);
+  assert.deepEqual(await reminders(),[]);
+  await assert.rejects(rpc('save_personal_note',{profile:'other',body:'unsafe'}),/profile changed/i);
+});
+
+test('late scheduled text is accepted once into the normal outbox and gets a fresh TTL', async () => {
+  const { backend,rpc,group } = setup(), profile = 'example';
+  backend.storage.name=profile;
+  backend.state.nextId = 10;
+  const starting = Date.now(), original = Date.now;
+  let current = starting;
+  Date.now = () => current;
+  try {
+    const dueAt = starting + 15000;
+    await rpc('schedule_text',{profile,contactId:1,body:'scheduled DM',ttlSecs:60,dueAt});
+    await rpc('schedule_text',{profile,groupId:group,body:'scheduled group',ttlSecs:90,dueAt});
+    assert.equal(backend.state.outbox.length,0);
+    assert.equal((await rpc('list_personal_items',{profile,section:'scheduled'})).length,2);
+    current = dueAt + 65_000;
+    await backend.transact(() => {});
+    await backend.transact(() => {});
+    assert.deepEqual(backend.state.outbox.map(row => row.payload.body),['scheduled DM','scheduled group']);
+    assert.deepEqual(backend.state.messages.slice(-2).map(row => row.expires_at),[current+60_000,current+90_000]);
+    assert.equal((await rpc('list_personal_items',{profile,section:'scheduled'})).length,0);
+  } finally {Date.now=original;}
+});
+
+test('group activity arriving before its original resolves once and a duplicate envelope is harmless', async () => {
+  const { backend, rpc, group, peer } = setup();
+  backend.state.nextId = 50;
+  await rpc('send_typing', { groupId: group, typing: true });
+  const template = backend.state.outbox[0].payload;
+  const receive = async (byte, origin, body, target) => {
+    const payload = { ...template, origin_msg_id: origin, sent_at: Date.now(), typing: null, body, reply_to:
+      target == null ? null : { origin_msg_id: target, sender_sign_pk: [...Buffer.from(peer.sign_pk, 'hex')] } };
+    backend.engine.decrypt = () => JSON.stringify({ sign_pk: peer.sign_pk, dh_pk: peer.dh_pk, payload });
+    await backend.receive(peer.sign_pk, Uint8Array.of(byte));
+  };
+  const change = 'GIPNY/1! {"kind":"reaction","seq":1,"nonce":"00000000000000000000000000000001","emoji":"👍","enabled":true}';
+  await receive(70, 700, change, 500);
+  await receive(80, 500, 'Original', null);
+  await receive(70, 700, change, 500);
+  await receive(81, 700, change, 500);
+  backend.engine.decrypt = () => JSON.stringify({ sign_pk: peer.sign_pk, dh_pk: peer.dh_pk, payload:
+    { ...template, origin_msg_id: 0, typing: null, edit_of: 700, body: 'replacement', sent_at: Date.now() } });
+  await backend.receive(peer.sign_pk, Uint8Array.of(82));
+  const rows = await rpc('list_group_messages', { groupId: group, limit: 10 });
+  const root = rows.find(row => row.body === 'Original');
+  assert.ok(root);
+  assert.deepEqual(root.changes.map(item => [item.sender_sign_pk, item.body]), [[peer.sign_pk, change]]);
+  assert.equal(rows.some(row => row.body === change), false);
+  assert.equal(backend.state.messages.find(row => row.body === change).read, true);
 });

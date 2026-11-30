@@ -1,5 +1,6 @@
 /** Device-local language preference. No account, vault or network access. */
 import { ru } from './locales/ru.ts';
+import { es } from './locales/es.ts';
 import { en } from './locales/en.ts';
 import { de } from './locales/de.ts';
 import { uk } from './locales/uk.ts';
@@ -8,9 +9,9 @@ import { vi } from './locales/vi.ts';
 import { hi } from './locales/hi.ts';
 import { zh } from './locales/zh.ts';
 
-export type Lang = 'ru' | 'en' | 'uk' | 'de' | 'km' | 'vi' | 'hi' | 'zh';
+export type Lang = 'ru' | 'en' | 'uk' | 'de' | 'km' | 'vi' | 'hi' | 'zh' | 'es';
 export type TranslationKey = keyof typeof ru;
-export const translations = { ru, en, uk, de, km, vi, hi, zh } as const;
+export const translations = { ru, en, uk, de, km, vi, hi, zh, es } as const;
 export const LANGS: readonly { id: Lang; label: string; flag: string }[] = [
   { id: 'ru', label: 'Русский', flag: '🇷🇺' },
   { id: 'en', label: 'English', flag: '🇬🇧' },
@@ -20,8 +21,9 @@ export const LANGS: readonly { id: Lang; label: string; flag: string }[] = [
   { id: 'vi', label: 'Tiếng Việt', flag: '🇻🇳' },
   { id: 'hi', label: 'हिन्दी', flag: '🇮🇳' },
   { id: 'zh', label: '中文', flag: '🇨🇳' },
+  { id: 'es', label: 'Español', flag: '🇪🇸' },
 ];
-const locales: Record<Lang, string> = { ru: 'ru-RU', en: 'en-GB', uk: 'uk-UA', de: 'de-DE', km: 'km-KH', vi: 'vi-VN', hi: 'hi-IN', zh: 'zh-CN' };
+const locales: Record<Lang, string> = { ru: 'ru-RU', en: 'en-GB', uk: 'uk-UA', de: 'de-DE', km: 'km-KH', vi: 'vi-VN', hi: 'hi-IN', zh: 'zh-CN', es: 'es-ES' };
 const KEY = 'gipny.lang';
 
 export function isLang(value: string | null): value is Lang {
@@ -51,6 +53,7 @@ export function isRussianLayout(keys: Iterable<string>): boolean {
 export function detectKeyboardLang(keys: Iterable<string>): Lang | null {
   const letters = new Set(Array.from(keys, key => key.toLowerCase()));
   if (isRussianLayout(letters)) return 'ru';
+  if (letters.has('ñ')) return 'es';
   if (['і', 'ї', 'є'].every(letter => letters.has(letter))) return 'uk';
   if (['ä', 'ö', 'ü'].every(letter => letters.has(letter)) || letters.has('ß')) return 'de';
   const text = [...letters].join('');

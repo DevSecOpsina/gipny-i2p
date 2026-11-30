@@ -46,6 +46,8 @@ test('encrypted backup restores profile identity, messages and files with fresh 
     ] });
   }, id);
   await rpc('pin_contact_message', { contactId: id, messageId: row });
+  const localFile = await rpc('save_personal_note', {profile:'original', body:'local notebook caption', fileName:'notebook.txt',data:Buffer.from('secret notebook file').toString('base64')});
+  await rpc('save_message_reference', {profile:'original', messageId:row});
   const origFiles = await rpc('list_attachments', { messageId: row });
   await rpc('enroll_passkey', { credentialId: [9, 4], rpId: 'localhost', salt: Array(32).fill(4), prf: Array(32).fill(3) });
   assert.equal((await rpc('passkey_entries', { profile: 'original' })).length, 1);
@@ -54,7 +56,7 @@ test('encrypted backup restores profile identity, messages and files with fresh 
     const bytes = new Uint8Array(await backup.arrayBuffer());
     const text = new TextDecoder().decode(bytes);
     return { size: bytes.length, magic: text.slice(0, 8), leaks: ['source credential', 'archive credential',
-      'private backup text', 'private-file.dat', 'Example contact', 'attachment content visible'].filter(value => text.includes(value)) };
+      'private backup text', 'private-file.dat', 'Example contact', 'secret notebook file', 'local notebook caption', 'attachment content visible'].filter(value => text.includes(value)) };
   });
   assert.equal(snapshot.magic, 'GIPNYBA1'); assert.ok(snapshot.size > 250000); assert.deepEqual(snapshot.leaks, []);
   await assert.rejects(rpc('export_identity', { passphrase: 'short' }), /too short/);
@@ -131,6 +133,10 @@ test('encrypted backup restores profile identity, messages and files with fresh 
   assert.deepEqual(await rpc('my_card'), identity);
   assert.equal((await rpc('list_groups'))[0].id, group);
   assert.equal((await rpc('get_contact', { id })).name, 'Example contact');
+  const localEntries = await rpc('list_personal_items', {profile:'restored', section:'notebook'});
+  assert.equal(localEntries.find(p => p.kind === 'bookmark').messageId,row);
+  assert.equal(localEntries.find(p => p.kind === 'file').fileName,'notebook.txt');
+  assert.equal(Buffer.from(await rpc('read_personal_file',{profile:'restored',id:localFile}), 'base64').toString(),'secret notebook file');
   assert.equal((await rpc('list_pinned_contact', { contactId: id }))[0].body, 'private backup text');
   assert.deepEqual(await rpc('list_attachments', { messageId: row }), origFiles);
   const bytes = Buffer.from(await rpc('load_attachment', { attachmentId: origFiles[0].id }), 'base64');

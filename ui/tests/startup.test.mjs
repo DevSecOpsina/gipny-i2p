@@ -147,9 +147,11 @@ test('freeze/pagehide termination cancels a pending preparation without recreati
   const client = new BrowserCoreClient();
   const preparing = client.prepare().catch(error => error);
   await tick(); const count = WorkerFixture.all.length;
-  client.terminate();
+  client.dispose();
   request.resolve(new Response(JSON.stringify(config)));
   assert.match(String(await preparing), /cancelled/);
+  await assert.rejects(client.invoke('list_profiles'), /page closed/);
+  await assert.rejects(client.prepare(), /page closed/);
   assert.equal(WorkerFixture.all.length, count);
   assert.equal(WorkerFixture.all.at(-1).stopped, true);
 });

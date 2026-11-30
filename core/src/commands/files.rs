@@ -303,7 +303,8 @@ pub(crate) async fn list_media_contact(
         .map_err(err)?;
     Ok(rows
         .into_iter()
-        .map(|(a, ts)| MediaItemDto {
+        .map(|(a, ts, spoiler)| MediaItemDto {
+            spoiler,
             id: a.id,
             message_id: a.message_id,
             name: a.name,
@@ -327,7 +328,8 @@ pub(crate) async fn list_media_group(
         .map_err(err)?;
     Ok(rows
         .into_iter()
-        .map(|(a, ts)| MediaItemDto {
+        .map(|(a, ts, spoiler)| MediaItemDto {
+            spoiler,
             id: a.id,
             message_id: a.message_id,
             name: a.name,

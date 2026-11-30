@@ -5,7 +5,7 @@
  * not a key). Vietnamese uses Telex composition on its Latin keys; Khmer's
  * shift level uses explicit NiDA assignments.
  */
-export type LayoutId = 'ru' | 'uk' | 'en' | 'de' | 'vi' | 'km' | 'hi' | 'zh';
+export type LayoutId = 'ru' | 'uk' | 'en' | 'de' | 'vi' | 'km' | 'hi' | 'zh' | 'es';
 
 export interface Layout {
   id: LayoutId;
@@ -30,6 +30,10 @@ export const LAYOUTS: Readonly<Record<LayoutId, Layout>> = {
   en: {
     id: 'en', label: 'EN',
     rows: [split('qwertyuiop'), split('asdfghjkl'), split('zxcvbnm')],
+  },
+  es: {
+    id: 'es', label: 'ES',
+    rows: [split('qwertyuiopáé'), split('asdfghjklñíó'), split('zxcvbnmúü¿¡')],
   },
   de: {
     id: 'de', label: 'DE',
@@ -80,7 +84,7 @@ export const LAYOUTS: Readonly<Record<LayoutId, Layout>> = {
   },
 };
 
-export const LAYOUT_IDS: readonly LayoutId[] = ['ru', 'uk', 'en', 'de', 'vi', 'km', 'hi', 'zh'];
+export const LAYOUT_IDS: readonly LayoutId[] = ['ru', 'uk', 'en', 'de', 'vi', 'km', 'hi', 'zh', 'es'];
 
 export function isLayoutId(id: string): id is LayoutId {
   return (LAYOUT_IDS as readonly string[]).indexOf(id) !== -1;

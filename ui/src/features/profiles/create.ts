@@ -1,4 +1,5 @@
 import { errorText } from '../../app/error-text';
+import { enrollBrowserPasskey } from '../../browser-core/authorization/passkeys';
 import { profileNameFor } from './profile-name';
 import { t as tr } from '../localization/i18n';
 import { Api, usesBrowserCore } from '../../app/api';
@@ -11,6 +12,9 @@ export interface AuthCreateDraft {
   displayName: string;
   password: string;
   confirmation: string;
+  pin: string;
+  pinConfirmation: string;
+  quickMethod: string;
   duressPassword: string;
   wipeOnDuress: boolean;
   maxAttempts: string;
@@ -23,6 +27,9 @@ export class AuthCreate extends View {
   private nameHint: HTMLElement;
   private passI: HTMLInputElement;
   private confirmI: HTMLInputElement;
+  private pinI: HTMLInputElement;
+  private pinConfirm: HTMLInputElement;
+  private quickMethod: HTMLSelectElement;
   private duressI: HTMLInputElement;
   private wipeC: HTMLInputElement;
   private attemptsI: HTMLInputElement;
@@ -49,6 +56,17 @@ export class AuthCreate extends View {
     this.paintNameHint();
     this.passI = h('input', { class: 'input', type: 'password', id: 'create-password', autocomplete: 'new-password', placeholder: tr('auth.passphrase') });
     this.confirmI = h('input', { class: 'input', type: 'password', id: 'create-confirm', autocomplete: 'new-password', placeholder: tr('auth.confirm_passphrase') });
+    this.pinI = h('input', { class: 'input', type: 'password', inputmode: 'numeric', autocomplete: 'off',
+      id: 'create-pin', minlength: '6', maxlength: '12', pattern: '[0-9]{6,12}', placeholder: tr('auth.pin_hint') });
+    this.pinConfirm = h('input', { class: 'input', type: 'password', inputmode: 'numeric', autocomplete: 'off',
+      id: 'create-pin-confirm', minlength: '6', maxlength: '12', pattern: '[0-9]{6,12}', placeholder: tr('auth.confirm_pin') });
+    const supportsPasskey = this.browser && window.isSecureContext && !!navigator.credentials?.create && !!navigator.credentials?.get;
+    this.quickMethod = h('select', { id: 'create-quick-method', class: 'input' },
+      h('option', { value: 'pin' }, tr('auth.quick_pin')), supportsPasskey && h('option', { value: 'passkey' }, tr('browser.passkey')));
+    this.quickMethod.value = 'pin';
+    const pinField = h('div', { class: 'field' }, h('label', { for: 'create-pin' }, tr('auth.quick_pin')), this.pinI,
+      h('label', { for: 'create-pin-confirm' }, tr('auth.confirm_pin')), this.pinConfirm);
+    this.quickMethod.onchange = () => { pinField.classList.toggle('hidden', this.quickMethod.value === 'passkey'); };
     this.duressI = h('input', { class: 'input', type: 'password', id: 'create-duress', autocomplete: 'new-password', placeholder: tr('auth.duress_passphrase_optional') });
     this.wipeC = h('input', { type: 'checkbox', checked: true });
     this.attemptsI = h('input', { class: 'input', type: 'number', id: 'create-attempts', value: this.browser ? '0' : '10', min: '0', max: '100' });
@@ -58,6 +76,8 @@ export class AuthCreate extends View {
     this.advanced = h('details', { class: 'auth-security' },
       h('summary', null, tr('auth.advanced_options')),
       h('div', { class: 'auth-security-body' },
+        h('p', { class: 'auth-duress-explanation' }, tr('auth.duress_setup_hint')),
+        h('div', { class: 'field' }, h('label', { for: 'create-duress' }, tr('auth.duress_passphrase_optional')), this.duressI),
         h('label', { class: 'chk auth-chk' }, this.wipeC, h('span', { class: 'box' }),
           h('span', null, tr('auth.duress_wipe'))),
         h('div', { class: 'field' }, h('label', { for: 'create-attempts' }, tr('auth.max_attempts')), this.attemptsI),
@@ -71,10 +91,9 @@ export class AuthCreate extends View {
         h('div', { class: 'field' }, h('label', { for: 'create-password' }, tr('auth.passphrase')), this.passI),
         h('div', { class: 'field' }, h('label', { for: 'create-confirm' }, tr('auth.confirm_pass')), this.confirmI)),
       h('section', { class: 'auth-create-step hidden', 'data-step': '3' },
-        h('div', { class: 'auth-sub' }, tr('auth.duress_title')),
-        h('p', { class: 'auth-duress-explanation' }, tr(this.browser ? 'auth.duress_unavailable_browser' : 'auth.duress_setup_hint')),
-        !this.browser && h('div', { class: 'field' },
-          h('label', { for: 'create-duress' }, tr('auth.duress_passphrase_optional')), this.duressI),
+        supportsPasskey && h('div', { class: 'field' }, h('label', { for: 'create-quick-method' }, tr('auth.quick_unlock')), this.quickMethod),
+        pinField, h('p', { class: 'hint' }, tr(this.browser ? 'auth.quick_browser_restart' : 'auth.quick_restart')),
+        this.browser && h('p', { class: 'auth-duress-explanation' }, tr('auth.duress_unavailable_browser')),
         !this.browser && this.advanced),
     ];
     this.backBtn = h('button', {
@@ -101,7 +120,7 @@ export class AuthCreate extends View {
       ),
     );
     this.showStep(1, false);
-    for (const input of [this.displayI, this.confirmI, this.duressI]) input.addEventListener('keydown', (e) => {
+    for (const input of [this.displayI, this.confirmI, this.pinI, this.pinConfirm, this.duressI]) input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
         void this.advance();
@@ -131,7 +150,7 @@ export class AuthCreate extends View {
     this.backBtn.textContent = tr(firstProfile && this.browser ? 'profile.select_title' : 'common.back');
     this.nextBtn.textContent = tr(step === 3 ? 'auth.create_btn' : 'auth.next');
     if (focus) {
-      const target = step === 1 ? this.displayI : step === 2 ? this.passI : this.browser ? this.nextBtn : this.duressI;
+      const target = step === 1 ? this.displayI : step === 2 ? this.passI : this.quickMethod.value === 'passkey' ? this.nextBtn : this.pinI;
       target.focus();
     }
   }
@@ -140,7 +159,7 @@ export class AuthCreate extends View {
   captureDraft(): AuthCreateDraft {
     return {
       step: this.step, displayName: this.displayI.value, password: this.passI.value,
-      confirmation: this.confirmI.value, duressPassword: this.browser ? '' : this.duressI.value,
+      confirmation: this.confirmI.value, pin: this.pinI.value, pinConfirmation: this.pinConfirm.value, quickMethod: this.quickMethod.value, duressPassword: this.browser ? '' : this.duressI.value,
       wipeOnDuress: this.wipeC.checked, maxAttempts: this.attemptsI.value, advancedOpen: this.advanced.open,
     };
   }
@@ -150,6 +169,10 @@ export class AuthCreate extends View {
     this.displayI.value = draft.displayName;
     this.passI.value = draft.password;
     this.confirmI.value = draft.confirmation;
+    this.pinI.value = draft.pin ?? '';
+    this.pinConfirm.value = draft.pinConfirmation ?? '';
+    this.quickMethod.value = draft.quickMethod === 'passkey' && this.quickMethod.querySelector('[value="passkey"]') ? 'passkey' : 'pin';
+    this.quickMethod.dispatchEvent(new Event('change'));
     this.duressI.value = this.browser ? '' : draft.duressPassword;
     this.wipeC.checked = draft.wipeOnDuress;
     this.attemptsI.value = this.browser ? '0' : draft.maxAttempts;
@@ -197,19 +220,37 @@ export class AuthCreate extends View {
     const wipe = this.browser ? false : this.wipeC.checked;
     const max = this.browser ? 0 : Number(this.attemptsI.value);
     const profile = profileNameFor(display, this.store.profiles.get());
-    if (duress && duress === pass) { this.showStep(3); this.err.textContent = tr('auth.duress_must_differ_from_primary'); return; }
+    if (duress && duress === pass) { this.showStep(3); this.advanced.open = true; this.duressI.focus(); this.err.textContent = tr('auth.duress_must_differ_from_primary'); return; }
     if (!Number.isInteger(max) || max < 0 || max > 100) {
       this.showStep(3); this.advanced.open = true;
       this.err.textContent = tr('auth.invalid_max_attempts'); this.attemptsI.focus(); return;
     }
 
+    const passkey = this.quickMethod.value === 'passkey' && this.browser;
+    const pin = this.pinI.value;
+    if (!passkey && !/^[0-9]{6,12}$/.test(pin)) {
+      this.showStep(3); this.err.textContent = tr('auth.pin_hint'); this.pinI.focus(); return;
+    }
+    if (!passkey && pin !== this.pinConfirm.value) {
+      this.showStep(3); this.err.textContent = tr('auth.pin_mismatch'); this.pinConfirm.focus(); return;
+    }
     this.submitting = true;
     this.backBtn.disabled = true;
     this.nextBtn.disabled = true;
+    let credential: Awaited<ReturnType<typeof enrollBrowserPasskey>> | undefined;
+    let prf: number[] | undefined;
     try {
+      if (passkey) {
+        try { credential = await enrollBrowserPasskey(profile); }
+        catch (error) { if (!this.disposed) this.err.textContent = errorText(error); return; }
+        if (this.disposed) return;
+        prf = [...credential.prf];
+      }
       await this.store.beginBoot(profile, true);
       if (!this.store.isBooting(profile)) return;
-      await Api.vaultCreate(profile, pass, display, duress || null, wipe, max);
+      await Api.vaultCreate(profile, pass, display, duress || null, wipe, max, credential && prf
+        ? { credentialId: [...credential.credentialId], rpId: credential.rpId, salt: [...credential.salt], prf }
+        : { quickPin: pin });
       if (!this.store.isBooting(profile)) return;
       await this.store.onUnlocked(profile);
     } catch (e) {
@@ -220,6 +261,7 @@ export class AuthCreate extends View {
       this.store.view.set('auth-create');
       this.store.showToast(text, true);
     } finally {
+      credential?.prf.fill(0); prf?.fill(0);
       this.submitting = false;
       if (!this.disposed) { this.backBtn.disabled = false; this.nextBtn.disabled = false; }
     }
@@ -227,7 +269,7 @@ export class AuthCreate extends View {
 
   override destroy(): void {
     this.disposed = true;
-    for (const input of [this.displayI, this.passI, this.confirmI, this.duressI]) input.value = '';
+    for (const input of [this.displayI, this.passI, this.confirmI, this.pinI, this.pinConfirm, this.duressI]) input.value = '';
     super.destroy();
   }
 }

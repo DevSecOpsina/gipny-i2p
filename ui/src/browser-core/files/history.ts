@@ -4,7 +4,7 @@ import { browserFileProgress } from './transfers';
 
 /** Referenced encrypted blobs in a profile snapshot (attachments and transfers). */
 export function fileIds(state: BrowserState): Set<string> {
-  return new Set([...state.attachments.flatMap(file => file.storage ? [file.storage.id] : []), ...state.transfers.flatMap(file => file.storage ? [file.storage.id] : [])]);
+  return new Set([...(state.personalItems ?? []).flatMap(item => item.storage ? [item.storage.id] : []), ...state.attachments.flatMap(file => file.storage ? [file.storage.id] : []), ...state.transfers.flatMap(file => file.storage ? [file.storage.id] : [])]);
 }
 
 /** Public attachment/progress projections; never expose OPFS keys or blob ids. */

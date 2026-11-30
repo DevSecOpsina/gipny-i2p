@@ -1,3 +1,4 @@
+import { readCard, readChange } from '../features/messaging/rich-message';
 import { DEFAULT_TTL_SECS, MAX_TTL_SECS, messageLifetimeSeconds } from '../app/message-lifetime';
 import { BrowserEngine, PublicBootstrap, application_tunnel_hops, AttachmentHasher, attachment_passed_name, attachment_passes_through, contact_qr_svg, envelope_is_initial, public_network_metrics, type BrowserNetwork } from '../../../browser-router/pkg/gipny_browser_router.js';
 import type { BootStatus, CoreEvent, DeliveryExpiryNotice, GroupMember, PendingAttachment, RelayInfo } from '../app/api';
@@ -8,6 +9,7 @@ import { exportBackup, importBackup } from './profiles/backup';
 import { BrowserRelay } from './networking/relay';
 import { PublicPrewarm, StartupTimings } from './networking/startup';
 import { acknowledgeBrowserDeletion, deletionEvent, forgetRequestObligations, queuePeerReport, queueDeletionControls, receiveDeletionControl } from './messaging/deletion';
+import { dueScheduled, listPersonal, prunePersonalItems, saveNote, saveReference, scheduleText } from './messaging/organizer';
 import { addContact, getContact, removeContact } from './messaging/contacts';
 import { groupWire, ingestGroup } from './messaging/groups';
 import { validatePayload } from './messaging/validation';
@@ -38,6 +40,27 @@ const number = (args: Args, key: string): number => { const n = args[key]; if (!
  *  native core's `UI_DATA_KEYS`, and nothing else. */
 const UI_DATA_KEYS = new Set(['contact_folders', 'avatars', 'chat_prefs']);
 const uiKey = (args: Args): string => { const key = text(args, 'key'); if (!UI_DATA_KEYS.has(key)) throw new Error('Unknown UI preference'); return key; };
+function isActivity(row: StoredMessage): boolean {
+  return row.richActivity ?? ((row.reply_to != null || row.pendingReply != null) && readChange(row.body) !== null);
+}
+function canEditMessage(row: StoredMessage): boolean {
+  const card = readCard(row.body);
+  return visible(row) && !isActivity(row) && card?.kind !== 'poll' && card?.kind !== 'checklist';
+}
+function withInteractions(state: BrowserState, rows: StoredMessage[]): MessageWithChanges[] {
+  const result = rows.map(row => ({ ...row, changes: [] as ChangeRecord[] }));
+  const parents = new Map(result.filter(visible).map(row => [row.id, row]));
+  for (const row of state.messages) {
+    if (!isActivity(row) || row.reply_to == null || !visible(row)) continue;
+    const parent = parents.get(row.reply_to);
+    if (parent && sameScope(row, parent.contact_id, parent.group_id)) {
+      parent.changes.push({ body: row.body, outgoing: row.outgoing, sender_sign_pk: row.sender_sign_pk ?? row.author, sent_at: row.sent_at, expires_at: row.expires_at });
+    }
+  }
+  return result;
+}
+type MessageWithChanges = StoredMessage & { changes: ChangeRecord[] };
+type ChangeRecord = import('../features/messaging/rich-message').ChangeRecord;
 /** Concurrent deposits; each holds at most one file part in memory. */
 const SEND_STREAMS = 4;
 /** Longer than any single network deadline: work this old is reported, at
@@ -227,6 +250,7 @@ export class BrowserBackend {
       engine.begin();
       let writing = false;
       let undelivered: DeliveryExpiryNotice[];
+      const promoted: CoreEvent[] = [];
       let changedViewOnce: ViewOnceDelivery[];
       let result: T;
       try {
@@ -237,6 +261,12 @@ export class BrowserBackend {
         changedViewOnce = sweepViewOnce(state, this.identity!, now);
         undelivered = expireResends(state, now, peer => engine.forget_peer(peer));
         const expired = expireHistory(state, now);
+        prunePersonalItems(state);
+        for (const item of dueScheduled(state, now)) {
+          this.send(state, {contactId:item.contactId, groupId:item.groupId, body:item.body, ttlSecs:item.ttlSecs}, !!item.groupId, []);
+          state.personalItems = state.personalItems!.filter(p => p.id !== item.id);
+          promoted.push({ ScheduledQueued: { contact_id: item.contactId ?? null, group_id: item.groupId ?? null } });
+        }
         queueDeletionControls(state, this.identity!);
         pruneFiles(state, this.identity!, now);
         // Refill per-recipient file windows in this same snapshot write.
@@ -270,6 +300,7 @@ export class BrowserBackend {
       this.viewOnceOutbox.prune(item => item.deadline > Date.now()
         && (!item.committed || state.view_once_tracking?.deliveries.some(row => row.id === item.id && row.contact_id === item.contactId && row.status === 'pending') === true)
         && state.contacts.some(peer => peer.id === item.contactId && peer.sign_pk === item.peer && peer.dh_pk === item.dh && peer.trust !== 2 && peer.request === 'none'));
+      if (promoted.length) { promoted.forEach(event => this.event(event)); this.schedule(0); }
       for (const item of changedViewOnce) this.event({ ViewOnceDeliveryChanged: item });
       for (const notice of undelivered) this.event({ MessageDeliveryExpired: notice });
       return result;
@@ -333,7 +364,7 @@ export class BrowserBackend {
     this.hosted = { state: 'off' };
   }
 
-  private async open(args: Args, create: boolean, passkey = false): Promise<null> {
+  private async open(args: Args, create: boolean, passkey = false): Promise<unknown> {
     if (this.engine || this.storage) throw new Error('Lock the current profile first');
     this.closing = false;
     const opening = this.generation;
@@ -349,7 +380,8 @@ export class BrowserBackend {
     try {
       const [a, b] = storage.readSlots();
       if (create) engine = BrowserEngine.create(profile, text(args, 'pass'));
-      else if (passkey) engine = BrowserEngine.open_passkey(profile, new Uint8Array(args.credentialId as number[]), new Uint8Array(args.prf as number[]), a, b);
+      else if (args.quickPin === true) engine = BrowserEngine.open_pin(profile, text(args, 'pass'), new Uint8Array(args.ticket as number[]), a, b);
+      else if (passkey) engine = BrowserEngine.open_passkey(profile, new Uint8Array(args.credentialId as number[]), new Uint8Array(args.prf as number[]), new Uint8Array(args.ticket as number[]), a, b);
       else engine = BrowserEngine.open_password(profile, text(args, 'pass'), a, b);
       const state = create ? newState(text(args, 'displayName')) : loadState(engine.take_metadata());
       const identity = publicIdentity(engine.public_info());
@@ -362,12 +394,15 @@ export class BrowserBackend {
       await this.files.collect(fileIds(state));
       const needsExpiry = (): boolean => {
         const state = this.state, now = Date.now();
-        return !!state && (viewOnceDue(state, now) || state.messages.some(row => deliveryDue(row, now) || (row.deleted_at == null && row.expires_at != null && row.expires_at <= now))
+        return !!state && (dueScheduled(state, now).length > 0 || viewOnceDue(state, now) || state.messages.some(row => deliveryDue(row, now) || (row.deleted_at == null && row.expires_at != null && row.expires_at <= now))
           || state.outbox.some(item => now >= letterDeadline(item)));
       };
       let clearedHistory = false;
       const inlineHistory = state.attachments.some(file => file.data !== undefined);
-      await this.transact(async next => {
+      await this.transact(async (next, candidate) => {
+        if (create && typeof args.quickPin === 'string') candidate.enroll_pin(args.quickPin);
+        if (create && args.credentialId) candidate.enroll_passkey(new Uint8Array(args.credentialId as number[]),
+          text(args, 'rpId'), new Uint8Array(args.salt as number[]), new Uint8Array(args.prf as number[]));
         clearedHistory = clearHistory(next, { preserveSaved: true }) > 0;
         for (const file of next.attachments) if (file.data !== undefined) {
           file.storage = await this.storeBytes(new Uint8Array(unbase64(file.data, FILE_PREVIEW_LIMIT)));
@@ -382,8 +417,9 @@ export class BrowserBackend {
       const attempt = ++this.generation;
       // "No deposit" stalls count from the network start, not the epoch.
       this.lastDeposit = Date.now(); this.stallReports = 0;
+      const tickets = (!passkey && args.quickPin !== true) ? JSON.parse(engine.quick_tickets()) : null;
       void this.startNetwork(attempt);
-      return null;
+      return tickets;
     } catch (error) {
       if (opening === this.generation) this.prewarm.cancel();
       if (this.engine === engine && engine) this.closeNow();
@@ -770,7 +806,7 @@ export class BrowserBackend {
         engine.forget_peer(peer); removeContact(state, this.log, contact.id); events.push({ ContactWiped: { contact_id: contact.id, name: contact.name } });
       } else if (incoming.edit_of !== null) {
         const row = state.messages.find(value => !value.outgoing && value.author === peer && value.origin === incoming.edit_of && sameScope(value, contactId, groupId));
-        if (row && visible(row)) { row.body = incoming.body; row.buttons = incoming.buttons; events.push({ MessageEdited: { message_id: row.id, body: row.body, buttons: row.buttons || null } }); }
+        if (row && canEditMessage(row)) { row.body = incoming.body; row.buttons = incoming.buttons; events.push({ MessageEdited: { message_id: row.id, body: row.body, buttons: row.buttons || null } }); }
       } else if (incoming.pin) {
         const row = state.messages.find(value => value.author === hex(incoming.pin!.sender_sign_pk) && value.origin === incoming.pin!.origin_msg_id && sameScope(value, contactId, groupId));
         if (row && visible(row)) {
@@ -783,8 +819,18 @@ export class BrowserBackend {
         const existing = state.messages.some(value => value.author === peer && value.origin === incoming.origin_msg_id && sameScope(value, contactId, groupId));
         const deleted = state.tombstones.includes(`${peer}:${incoming.origin_msg_id}:${incoming.sent_at}`);
         if (!existing && !deleted) {
-          const row: StoredMessage = { id: allocate(state), origin: incoming.origin_msg_id, author: peer, contact_id: contactId, group_id: groupId, sender_sign_pk: groupId ? peer : null, outgoing: false, body: incoming.body, sent_at: incoming.sent_at, sent: true, delivered: true, read: false, expires_at: incoming.ttl_ms === null ? null : incoming.sent_at + incoming.ttl_ms, reply_to: null, buttons: incoming.buttons, dm_seq: state.messages.filter(value => sameScope(value, contactId, groupId)).length + 1 };
+          const row: StoredMessage = { id: allocate(state), origin: incoming.origin_msg_id, author: peer, contact_id: contactId, group_id: groupId, sender_sign_pk: groupId ? peer : null, outgoing: false, body: incoming.body, sent_at: incoming.sent_at, sent: true, delivered: true, read: incoming.reply_to != null && readChange(incoming.body) !== null, expires_at: incoming.ttl_ms === null ? null : incoming.sent_at + incoming.ttl_ms, reply_to: null, buttons: incoming.buttons, dm_seq: state.messages.filter(value => sameScope(value, contactId, groupId)).length + 1 };
+          row.richActivity = row.read;
           if (incoming.reply_to) row.reply_to = state.messages.find(value => value.author === hex(incoming.reply_to!.sender_sign_pk) && value.origin === incoming.reply_to!.origin_msg_id && sameScope(value, contactId, groupId))?.id || null;
+          if (incoming.reply_to && row.reply_to == null) row.pendingReply = {
+            author: hex(incoming.reply_to.sender_sign_pk), origin: incoming.reply_to.origin_msg_id,
+          };
+          for (const child of state.messages) {
+            if (child.pendingReply?.author === peer && child.pendingReply.origin === row.origin && sameScope(child, contactId, groupId)) {
+              child.reply_to = row.id;
+              delete child.pendingReply;
+            }
+          }
           state.messages.push(row); contact.last_message_at = row.sent_at;
           this.log.info('message_in', `message ${row.id} from ${this.who(peer)}`);
           // An unaccepted contact gets a bounded share of OPFS, like its file offers.
@@ -795,7 +841,7 @@ export class BrowserBackend {
             state.attachments.push({ id: allocate(state), message_id: row.id, name: attachment.name, size: attachment.data.length, storage });
           }
           await acceptFileOffers(state, own, peer, row.id, incoming.files, this.files!, events);
-          if (contact.request !== 'incoming' && visible(row)) events.push({ IncomingMessage: { contact_id: contactId, group_id: groupId, sender_sign_pk: row.sender_sign_pk, message_id: row.id, body: row.body, sent_at: row.sent_at, notify_sound: null, console_kind: null } });
+          if (contact.request !== 'incoming' && visible(row)) events.push({ IncomingMessage: { contact_id: contactId, group_id: groupId, sender_sign_pk: row.sender_sign_pk, message_id: row.id, body: row.body, sent_at: row.sent_at, reply_to: row.reply_to, reply_to_me: !!state.messages.find(p => p.id === row.reply_to && p.outgoing && visible(p)), notify_sound: incoming.notify_sound, console_kind: null } });
         }
       }
       // Receipts never fail the letter they answer: gated (no pending or
@@ -832,6 +878,7 @@ export class BrowserBackend {
     if (body.length > 128 * 1024 || attachments.length > 16) throw new Error('Message size limit');
     const letter = payload(this.identity!, state.displayName);
     letter.origin_msg_id = allocate(state); letter.body = body;
+    if (args.silent === true) letter.notify_sound = 'silent';
     letter.ttl_ms = messageLifetimeSeconds(args.ttlSecs) * 1000;
     if (sourceExpiresAt != null) {
       if (sourceExpiresAt <= letter.sent_at) throw new Error('Message expired');
@@ -839,12 +886,13 @@ export class BrowserBackend {
     }
     if (groupId) letter.group = groupWire(state, groupId);
     if (typeof args.replyTo === 'number') {
-      const reply = state.messages.find(value => value.id === args.replyTo && sameScope(value, contact?.id || null, groupId));
+      const reply = state.messages.find(value => value.id === args.replyTo && visible(value) && !isActivity(value) && sameScope(value, contact?.id || null, groupId));
       if (!reply) throw new Error('Reply target is not in this conversation');
       letter.reply_to = { sender_sign_pk: unhex(reply.author), origin_msg_id: reply.origin };
     }
     if (!groupId) letter.dm = { kind: 0, reference: { author: unhex(this.identity!.sign_pk), origin: letter.origin_msg_id, sent_at: letter.sent_at } };
     const row: StoredMessage = { id: letter.origin_msg_id, origin: letter.origin_msg_id, author: this.identity!.sign_pk, contact_id: contact?.id || null, group_id: groupId, sender_sign_pk: groupId ? this.identity!.sign_pk : null, outgoing: true, body, sent_at: letter.sent_at, sent: false, delivered: false, read: true, expires_at: letter.ttl_ms === null ? null : letter.sent_at + letter.ttl_ms, reply_to: typeof args.replyTo === 'number' ? args.replyTo : null, dm_seq: state.messages.filter(value => sameScope(value, contact?.id || null, groupId)).length + 1 };
+    row.richActivity = row.reply_to != null && readChange(row.body) !== null;
     state.messages.push(row);
     const chunked: { offer: import('./profiles/model').WireFileOffer; attachment: number }[] = [];
     for (const attachment of attachments) {
@@ -859,7 +907,7 @@ export class BrowserBackend {
       if (!recipient) recipient = addContact(state, this.identity!, this.log, { signPk: member.sign_pk, dhPk: member.dh_pk, i2pAddress: member.i2p_address, name: member.name }, 'none');
       return recipient;
     }) : [contact!];
-    const recipients = peers.filter(peer => peer.trust !== 2);
+    const recipients = peers.filter(peer => peer.trust !== 2 && peer.request !== 'incoming');
     if (!recipients.length) throw new Error('No active recipients');
     if (groupId) row.pending_recipients = recipients.map(peer => peer.sign_pk);
     for (const peer of recipients) {
@@ -1066,6 +1114,11 @@ export class BrowserBackend {
     }
     if (command === 'open_view_once') return this.viewOnce.open(engine, text(args, 'id'), (id, sign, dh) =>
       state.contacts.some(value => value.id === id && value.sign_pk === sign && value.dh_pk === dh && value.request === 'none' && value.trust !== 2));
+    if (command === 'verify_screen_password' && args.quickPin === true) {
+      if (args.profile !== this.storage?.name) throw new Error('Profile changed');
+      engine.verify_pin(text(args, 'pass'), new Uint8Array(args.ticket as number[]));
+      return null;
+    }
     if (command === 'verify_screen_passkey') {
       if (this.storage?.name !== text(args, 'profile')) throw new Error('profile changed');
       const prf = new Uint8Array(args.prf as number[]);
@@ -1077,6 +1130,40 @@ export class BrowserBackend {
       if (this.storage?.name !== text(args, 'profile')) throw new Error('profile changed');
       engine.verify_password(text(args, 'pass'));
       return null;
+    }
+    if (['save_personal_note','read_personal_file','list_personal_items','remove_personal_item','save_message_reference','schedule_text'].includes(command)) {
+      if (this.storage?.name !== text(args, 'profile') || this.closing) throw new Error('Profile changed');
+      if (command === 'list_personal_items') return listPersonal(state, text(args, 'section'));
+      if (command === 'read_personal_file') {
+        const file = state.personalItems?.find(v => v.id === number(args,'id'))?.storage;
+        if (!file) throw new Error('File unavailable');
+        const files = this.files!, data = new Uint8Array(file.size);
+        try {
+          for (let offset = 0; offset < file.size; offset += file.chunk_size) {
+            const part = await files.read(file, offset / file.chunk_size);
+            data.set(part,offset); part.fill(0);
+          }
+          if (this.engine !== engine || this.closing || !this.state?.personalItems?.some(p => p.storage?.id === file.id)) throw new Error('File unavailable');
+          return base64(data);
+        } finally { data.fill(0); }
+      }
+      return this.transact(async (next,current) => {
+        if (current !== engine || this.closing) throw new Error('Profile changed');
+        if (command === 'remove_personal_item') { next.personalItems = (next.personalItems ?? []).filter(v => v.id !== number(args,'id')); return; }
+        if (command === 'save_message_reference') return saveReference(next,args.messageId,args.dueAt);
+        if (command === 'schedule_text') return scheduleText(next,args);
+        if (args.data == null && args.fileName == null) return saveNote(next,args.body);
+        const name = text(args,'fileName'), encoded = text(args,'data');
+        if (encoded.length > 4 * Math.ceil(FILE_PREVIEW_LIMIT / 3)) throw new Error('File too large');
+        const bytes = fromBase64(encoded);
+        if (bytes.length > FILE_PREVIEW_LIMIT) throw new Error('File too large');
+        const files = this.files!;
+        try {
+          const storage = await this.storeBytes(bytes);
+          try { return saveNote(next,args.body,name,storage); }
+          catch (error) { await files.remove(storage.id); throw error; }
+        } finally { bytes.fill(0); }
+      }, true);
     }
     if (command === 'list_delivery_expiry_notices' || command === 'acknowledge_delivery_expiry_notices') {
       if (this.storage?.name !== text(args, 'profile')) throw new Error('profile changed');
@@ -1098,17 +1185,52 @@ export class BrowserBackend {
       return { our_hops: hops[1], their_hops: hops[0], padded: true, route: reachable ? 'relay' : 'none', rtt_ms: id === null ? null : this.medianRoundTrip(id) };
     }
     if (command === 'list_contacts') return state.contacts;
+    if (command === 'get_contact_note') {
+      const contact = getContact(state, number(args, 'id'));
+      if (contact.sign_pk !== args.signPk) throw new Error('Contact changed');
+      return state.contactNotes?.[contact.id] ?? '';
+    }
     if (command === 'get_contact') return getContact(state, number(args, 'id'));
     if (command === 'list_groups') return state.groups;
     if (command === 'list_group_members') return state.groups.find(value => value.id === args.groupId)?.members || [];
     if (command === 'list_muted') return state.muted;
     if (command === 'get_ui_data') return state.ui[uiKey(args)] || null;
+    if (command === 'message_thread') {
+      const root = state.messages.find(row => row.id === args.messageId && visible(row));
+      if (!root) return [];
+      const scope = state.messages.filter(row => sameScope(row, root.contact_id, root.group_id) && visible(row));
+      const children = new Map<number, number[]>();
+      const byId = new Map(scope.map(row => [row.id, row]));
+      for (const row of scope) {
+        if (row.reply_to == null) continue;
+        const list = children.get(row.reply_to) ?? [];
+        list.push(row.id);
+        children.set(row.reply_to, list);
+      }
+      const connected = new Set<number>(), pending = [root.id];
+      for (let i = 0; i < pending.length; i++) {
+        const id = pending[i]!;
+        if (connected.has(id)) continue;
+        connected.add(id);
+        const parent = byId.get(id)?.reply_to;
+        if (parent != null && byId.has(parent)) pending.push(parent);
+        for (const child of children.get(id) ?? []) pending.push(child);
+      }
+      const after = number(args, 'afterId'), limit = Math.min(200, Math.max(1, number(args, 'limit')));
+      return scope.filter(row => !isActivity(row) && row.id > after && connected.has(row.id)).sort((a, b) => a.id - b.id).slice(0, limit);
+    }
     if (command === 'list_messages' || command === 'list_group_messages') {
       const group = command === 'list_group_messages';
-      const rows = state.messages.filter(value => sameScope(value, group ? null : number(args, 'contactId'), group ? text(args, 'groupId') : null) && inHistory(value) && (typeof args.beforeId !== 'number' || value.id < args.beforeId));
-      return rows.slice(-Math.min(500, typeof args.limit === 'number' ? Math.max(1, args.limit) : 100)).reverse();
+      const rows = state.messages.filter(value => sameScope(value, group ? null : number(args, 'contactId'), group ? text(args, 'groupId') : null) && inHistory(value) && !isActivity(value) && (typeof args.beforeId !== 'number' || value.id < args.beforeId));
+      return withInteractions(state, rows.slice(-Math.min(500, typeof args.limit === 'number' ? Math.max(1, args.limit) : 100)).reverse());
     }
-    if (command === 'unread_count' || command === 'group_unread_count') return state.messages.filter(value => !value.read && visible(value) && sameScope(value, command === 'unread_count' ? number(args, 'contactId') : null, command === 'group_unread_count' ? text(args, 'groupId') : null)).length;
+    if (command === 'unread_count' || command === 'group_unread_count') {
+      const contactId = command === 'unread_count' ? number(args, 'contactId') : null;
+      const groupId = command === 'group_unread_count' ? text(args, 'groupId') : null;
+      const chat = contactId !== null ? state.contacts.find(c => c.id === contactId) : state.groups.find(g => g.id === groupId);
+      const count = state.messages.filter(row => !row.read && visible(row) && sameScope(row, contactId, groupId)).length;
+      return Math.max(chat?.manualUnread ? 1 : 0, count);
+    }
     if (command === 'list_attachments') return state.messages.some(row => row.id === args.messageId && visible(row)) ? state.attachments.filter(value => value.message_id === args.messageId).map(file => ({ id: file.id, message_id: file.message_id, name: file.name, size: file.size })) : [];
     if (command === 'load_attachment') return this.previewAttachment(number(args, 'attachmentId'));
     if (command === 'attachment_part') return this.attachmentPart(number(args, 'attachmentId'), number(args, 'index'));
@@ -1122,17 +1244,17 @@ export class BrowserBackend {
     if (command === 'list_pinned_contact' || command === 'list_pinned_group') return state.messages.filter(value => state.pinnedMessages.includes(value.id) && visible(value) && sameScope(value, command === 'list_pinned_contact' ? number(args, 'contactId') : null, command === 'list_pinned_group' ? text(args, 'groupId') : null));
     if (command === 'search_messages') {
       const query = text(args, 'query').toLocaleLowerCase();
-      return state.messages.filter(value => visible(value) && value.body.toLocaleLowerCase().includes(query) && (args.contactId == null || value.contact_id === args.contactId) && (args.groupId == null || value.group_id === args.groupId)).slice(-Math.min(500, typeof args.limit === 'number' ? args.limit : 100)).reverse().map(message => ({ message, contact_id: message.contact_id, group_id: message.group_id, contact_name: state.contacts.find(value => value.id === message.contact_id)?.name || null, group_name: state.groups.find(value => value.id === message.group_id)?.name || null }));
+      return state.messages.filter(value => visible(value) && !isActivity(value) && value.body.toLocaleLowerCase().includes(query) && (args.contactId == null || value.contact_id === args.contactId) && (args.groupId == null || value.group_id === args.groupId)).slice(-Math.min(500, typeof args.limit === 'number' ? args.limit : 100)).reverse().map(message => ({ message, contact_id: message.contact_id, group_id: message.group_id, contact_name: state.contacts.find(value => value.id === message.contact_id)?.name || null, group_name: state.groups.find(value => value.id === message.group_id)?.name || null }));
     }
     if (command === 'list_media_contact' || command === 'list_media_group') {
       const contact = command === 'list_media_contact' ? number(args, 'contactId') : null;
       const group = command === 'list_media_group' ? text(args, 'groupId') : null;
-      const times = new Map(state.messages.filter(row => visible(row) && sameScope(row, contact, group)).map(row => [row.id, row.sent_at]));
+      const times = new Map(state.messages.filter(row => visible(row) && sameScope(row, contact, group)).map(row => [row.id, row]));
       return state.attachments.filter(file => times.has(file.message_id)).sort((a, b) => b.message_id - a.message_id)
         .slice(0, args.limit === undefined ? 200 : number(args, 'limit'))
-        .map(file => ({ id: file.id, message_id: file.message_id, name: file.name, size: file.size, sent_at: times.get(file.message_id)! }));
+        .map(file => ({ id: file.id, message_id: file.message_id, name: file.name, size: file.size, sent_at: times.get(file.message_id)!.sent_at, spoiler: readCard(times.get(file.message_id)!.body)?.kind === 'spoiler' }));
     }
-    if (command === 'message_position') { const index = state.messages.filter(value => visible(value) && sameScope(value, typeof args.contactId === 'number' ? args.contactId : null, typeof args.groupId === 'string' ? args.groupId : null)).reverse().findIndex(value => value.id === args.messageId); return index < 0 ? null : index; }
+    if (command === 'message_position') { const index = state.messages.filter(value => visible(value) && !isActivity(value) && sameScope(value, typeof args.contactId === 'number' ? args.contactId : null, typeof args.groupId === 'string' ? args.groupId : null)).reverse().findIndex(value => value.id === args.messageId); return index < 0 ? null : index; }
     if (command === 'send_message' || command === 'send_group_message' || command === 'forward_message') {
       const currentEngine = engine, store = this.files!;
       const originalFiles = fileIds(state);
@@ -1182,6 +1304,7 @@ export class BrowserBackend {
     if (command === 'create_group' && typeof result === 'string') this.event({ GroupUpdated: { group_id: result } });
     if (command === 'add_group_member') this.event({ GroupUpdated: { group_id: text(args, 'groupId') } });
     this.schedule(0);
+    if (command === 'enroll_passkey' || command === 'change_passphrase') return JSON.parse(engine.quick_tickets());
     return result;
   }
 
@@ -1189,9 +1312,26 @@ export class BrowserBackend {
     if (command === 'change_passphrase') { engine.change_password(text(args, 'old'), text(args, 'new')); return null; }
     if (command === 'enroll_passkey') { try { engine.enroll_passkey(new Uint8Array(args.credentialId as number[]), text(args, 'rpId'), new Uint8Array(args.salt as number[]), new Uint8Array(args.prf as number[])); } finally { if (Array.isArray(args.prf)) (args.prf as number[]).fill(0); } return null; }
     if (command === 'set_display_name') { state.displayName = text(args, 'name').slice(0, 64); return null; }
-    if (command === 'set_ui_data') { const json = text(args, 'json'); if (json.length > 256 * 1024) throw new Error('UI preference size limit'); JSON.parse(json); state.ui[uiKey(args)] = json; this.log.debug('settings_update', `ui:${text(args, 'key')}`); return null; }
+    if (command === 'set_ui_data') {
+      const key = uiKey(args), json = text(args, 'json');
+      const limit = key === 'avatars' ? 2 * 1024 * 1024 : 256 * 1024;
+      if (json.length > limit) throw new Error('UI preference size limit');
+      JSON.parse(json);
+      state.ui[key] = json;
+      this.log.debug('settings_update', `ui:${key}`);
+      return null;
+    }
     if (command === 'set_muted') { const key = text(args, 'targetKey'); state.muted = state.muted.filter(value => value !== key); if (args.muted === true) state.muted.push(key); this.log.debug('settings_update', `mute:${key}`); return null; }
     if (command === 'add_contact') return addContact(state, this.identity!, this.log, args).id;
+    if (command === 'save_contact_note') {
+      const contact = getContact(state, number(args, 'id'));
+      const note = text(args, 'note');
+      if (new TextEncoder().encode(note).length > 16 * 1024) throw new Error('Note too large');
+      if (contact.sign_pk !== args.signPk || (state.contactNotes?.[contact.id] ?? '') !== args.expected) return false;
+      if (note) (state.contactNotes ??= {})[contact.id] = note;
+      else if (state.contactNotes) delete state.contactNotes[contact.id];
+      return true;
+    }
     if (command === 'update_contact') { const contact = getContact(state, number(args, 'id')); const trust = number(args, 'trust'); if (trust > 2) throw new Error('Invalid contact trust'); contact.name = text(args, 'name').slice(0, 96); contact.trust = trust; return null; }
     if (command === 'set_contact_bot') { getContact(state, number(args, 'id')).is_bot = args.isBot === true; return null; }
     if (command === 'accept_contact_request') { getContact(state, number(args, 'id')).request = 'none'; return null; }
@@ -1219,11 +1359,18 @@ export class BrowserBackend {
       engine.forget_peer(contact.sign_pk); return null;
     }
     if (command === 'cancel_files') { cancelBrowserFiles(state, this.identity!, number(args, 'messageId'), []); return null; }
-    if (command === 'mark_read' || command === 'mark_group_read') { for (const row of state.messages) if (sameScope(row, command === 'mark_read' ? number(args, 'contactId') : null, command === 'mark_group_read' ? text(args, 'groupId') : null)) row.read = true; return null; }
+    if (command === 'mark_read' || command === 'mark_group_read') {
+      const contactId = command === 'mark_read' ? number(args, 'contactId') : null;
+      const groupId = command === 'mark_group_read' ? text(args, 'groupId') : null;
+      const chat = contactId !== null ? state.contacts.find(c => c.id === contactId) : state.groups.find(g => g.id === groupId);
+      if (chat) chat.manualUnread = args.unread === true;
+      if (args.unread !== true) for (const row of state.messages) if (sameScope(row, contactId, groupId)) row.read = true;
+      return null;
+    }
     if (command === 'send_edit' || command === 'send_edit_group') {
       const group = command === 'send_edit_group';
       const row = state.messages.find(value => value.id === args.messageId && value.outgoing && visible(value) && sameScope(value, group ? null : number(args, 'contactId'), group ? text(args, 'groupId') : null));
-      if (!row) throw new Error('Message cannot be edited');
+      if (!row || !canEditMessage(row)) throw new Error('Message cannot be edited');
       const letter = payload(this.identity!, state.displayName); letter.edit_of = row.origin; letter.body = text(args, 'newBody');
       if (letter.body.length > 128 * 1024) throw new Error('Message size limit');
       if (row.group_id) letter.group = groupWire(state, row.group_id);

@@ -7,8 +7,8 @@
 нативных приложений. Главный путь — запуск веб-мессенджера в браузере: он
 открывается кнопкой в навигации, первом экране, мобильной панели и разделе
 «Начать» и не уступает нативным клиентам по функциям, включая экспорт профиля.
-Нативные пакеты доступны как вторичный вариант. Это не сервер переписки. Поддерживаются 8 языков (`ru`, `en`, `uk`, `de`, `km`,
-`vi`, `hi`, `zh`) с одинаковым набором ключей: язык по умолчанию выбирается по той
+Нативные пакеты доступны как вторичный вариант. Это не сервер переписки. Поддерживаются 9 языков (`ru`, `en`, `uk`, `de`, `km`,
+`vi`, `hi`, `zh`, `es`) с одинаковым набором ключей: язык по умолчанию выбирается по той
 же логике, что и в приложении — явный `?lang=` или переключатель на странице →
 русский для русской локали или русской раскладки клавиатуры → предпочтительный
 системный язык из списка (`navigator.languages` и локаль `Intl`), причём если
@@ -21,7 +21,7 @@
 - `index.html`: семантическая разметка, fallback-текст, кнопки перехода в
   `./app/browser.html` и действие открытия установленного приложения с
   возвратом к веб-клиенту, если оно не установлено.
-- `main.js`: тексты на 8 языках (`ru`, `en`, `uk`, `de`, `km`, `vi`, `hi`, `zh`), выбор языка по локалям/клавиатуре и определение ОС/архитектуры локально,
+- `main.js`: тексты на 9 языках (`ru`, `en`, `uk`, `de`, `km`, `vi`, `hi`, `zh`, `es`), выбор языка по локалям/клавиатуре и определение ОС/архитектуры локально,
   без аналитики и передачи сведений об устройстве.
 - `build.mjs`: `_site/`, каталог GitHub Releases и проверка имён/размеров assets.
   Пустой каталог означает отсутствие доступного релиза, без вымышленных ссылок.
@@ -71,7 +71,7 @@ limits, entry to the full-featured web messenger and native downloads. The web
 app is the primary path: its buttons lead to `./app/browser.html` from the
 navigation, hero, mobile actions and getting-started section, while native
 packages remain a secondary option. It is not a messaging server.
-All 8 languages (`ru`, `en`, `uk`, `de`, `km`, `vi`, `hi`, `zh`) share the exact
+All 9 languages (`ru`, `en`, `uk`, `de`, `km`, `vi`, `hi`, `zh`, `es`) share the exact
 same keys and default selection priority as the app: explicit `?lang=` or page
 switch → Russian for a Russian locale or keyboard layout → first matching
 preferred system language (yielding to a detected non-English keyboard layout

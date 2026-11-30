@@ -88,13 +88,14 @@ def main(router_mode=False):
             for line in process.stdout:
                 print(line, end="", flush=True)
                 log.write(line)
-            if process.wait() != 0:
-                raise RuntimeError("WASM router tests failed" if router_mode else "WASM NTCP2 tests failed")
+            returncode = process.wait()
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
             summary.write("### Browser exploratory router\n\n" if router_mode else "### Browser NTCP2\n\n")
             for line in log_path.read_text().splitlines():
-                if any(marker in line for marker in ["NTCP2_NATIVE_PASS", "NTCP2_PUBLIC_PASS", "EXPLORATORY_PASS", "test result:"]):
+                if any(marker in line for marker in ["NTCP2_NATIVE_PASS", "NTCP2_PUBLIC_PASS", "NTCP2_PUBLIC_ATTEMPT", "EXPLORATORY_PASS", "test result:"]):
                     summary.write(f"{line}\n\n")
+        if returncode != 0:
+            raise RuntimeError("WASM router tests failed" if router_mode else "WASM NTCP2 tests failed")
     finally:
         if forwarder is not None:
             forwarder.terminate()

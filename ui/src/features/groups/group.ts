@@ -24,6 +24,7 @@ export class GroupModal {
     const picker = h('select', { class: 'input' }) as HTMLSelectElement;
     const addBtn = h('button', { class: 'btn btn-amber' }, tr('group.add')) as HTMLButtonElement;
     const addErr = h('div', { class: 'err' });
+    const subgroup = h('button', { class: 'btn btn-ghost', type: 'button', disabled: true }, tr('group.new_from_members'));
 
     const renderPicker = (): void => {
       const memberSigns = new Set((store.groupMembers.get().get(groupId) ?? []).map((m) => m.sign_pk));
@@ -46,6 +47,8 @@ export class GroupModal {
       // whole column look like decoration.
       const online = store.peerOnline.get();
       const bySign = new Map(store.contacts.get().map((c) => [c.sign_pk, c.id]));
+      const memberKeys = new Set(members.filter(m => !m.is_self).map(m => m.sign_pk));
+      subgroup.disabled = !store.contacts.get().some(c => memberKeys.has(c.sign_pk) && c.trust !== 2 && c.request !== 'incoming');
       const isOnline = (m: GroupMember): boolean => {
         if (m.is_self) return true;
         const id = bySign.get(m.sign_pk);
@@ -67,12 +70,14 @@ export class GroupModal {
     };
 
     this.unsub = store.groupMembers.subscribe(renderMembers, true);
-    this.unsubContacts = store.contacts.subscribe(() => renderPicker(), false);
+    this.unsubContacts = store.contacts.subscribe(renderMembers, false);
     // The dots go stale on their own, so redraw when presence moves.
     this.unsubOnline = store.peerOnline.subscribe(() => renderMembers(), false);
 
     if (!store.groupMembers.get().has(groupId)) {
+      const version = store.contentVersion;
       Api.listGroupMembers(groupId).then((members) => {
+        if (!this.unsub || store.contentVersion !== version) return;
         store.groupMembers.update((m) => { const n = new Map(m); n.set(groupId, members); return n; });
       }).catch(() => {});
     }
@@ -95,14 +100,31 @@ export class GroupModal {
       }
     });
 
-    const closeWrapped = () => {
+    const dispose = () => {
       this.unsub?.(); this.unsub = null;
       this.unsubContacts?.(); this.unsubContacts = null;
       this.unsubOnline?.(); this.unsubOnline = null;
-      close();
     };
 
+    const mentions = h('input', { type: 'checkbox', class: 'cb', disabled: true });
+    void Api.getChatPrefs().then(prefs => {
+      if (!this.unsub) return;
+      mentions.checked = prefs.mentionsOnly?.[groupId] === true;
+      mentions.disabled = false;
+    });
+    mentions.onchange = async () => {
+      mentions.disabled = true;
+      try { await Api.updateChatPrefs({ mentionsOnly: { [groupId]: mentions.checked } }); }
+      catch (e) { mentions.checked = !mentions.checked; store.showToast(errorText(e), true); }
+      finally { mentions.disabled = false; }
+    };
     const isMutedNow = store.muted.get().has(targetKey({ kind: 'group', id: groupId }));
+    subgroup.addEventListener('click', () => {
+      const members = store.groupMembers.get().get(groupId) ?? [];
+      const keys = new Set(members.filter(m => !m.is_self).map(m => m.sign_pk));
+      close();
+      app.openModal(dismiss => new CreateGroupModal(store, dismiss, keys).el);
+    });
     const muteCb = h('input', { type: 'checkbox', class: 'cb', checked: isMutedNow }) as HTMLInputElement;
     muteCb.addEventListener('change', () => {
       store.toggleMute({ kind: 'group', id: groupId }, muteCb.checked).catch((e) => {
@@ -113,15 +135,17 @@ export class GroupModal {
     this.el = h('div', { class: 'modal' },
       h('div', { class: 'modal-header' },
         h('div', { class: 'modal-title' }, g.name),
-        h('button', { class: 'icon-btn', title: tr('common.close'), onClick: closeWrapped }, icon('close')),
+        h('button', { class: 'icon-btn', title: tr('common.close'), onClick: close }, icon('close')),
       ),
       h('div', { class: 'modal-body' },
         chatPreferences(targetKey({ kind: 'group', id: groupId }), () => store.showToast(tr('chat.ttl_save_failed'), true)),
         h('div', { class: 'card-label' }, 'id'),
         h('div', { class: 'card-block' }, g.id),
         h('label', { class: 'cb-row', style: { marginTop: '10px' } }, muteCb, h('span', null, tr('contact.mute_notifications'))),
+        h('label', { class: 'cb-row' }, mentions, h('span', null, tr('rich.mentions_only'))),
         countLabel,
         list,
+        subgroup,
         h('div', { class: 'divider-text' }, tr('group.add_member')),
         h('div', { class: 'field' }, picker),
         h('div', { class: 'row', style: { gap: '8px', marginTop: '6px' } }, addBtn),
@@ -134,26 +158,28 @@ export class GroupModal {
             const ok = await app.confirm(tr('group.leave_group'), tr('group.delete_local_copy_of_others_in_the_group', { p0: (g.name) }), true);
             if (!ok) return;
             await store.deleteGroup(groupId);
-            closeWrapped();
+            close();
           },
         }, tr('group.leave_local')),
         h('div', { class: 'grow' }),
-        h('button', { class: 'btn btn-ghost', onClick: closeWrapped }, tr('common.close')),
+        h('button', { class: 'btn btn-ghost', onClick: close }, tr('common.close')),
       ),
     );
+    this.el.addEventListener('gipny-modal-close', dispose, { once: true });
   }
 }
 
 export class CreateGroupModal {
   el: HTMLElement;
   private selected = new Set<number>();
-  constructor(store: Store, close: () => void) {
+  constructor(store: Store, close: () => void, memberKeys?: ReadonlySet<string>) {
     const nameI = h('input', { class: 'input', placeholder: tr('group.group_name'), autofocus: true, maxlength: '64' }) as HTMLInputElement;
     const err = h('div', { class: 'err', style: { minHeight: '14px', marginTop: '8px' } });
     const list = h('div', { class: 'stack', style: { gap: '4px', maxHeight: '300px', overflowY: 'auto' } });
 
     for (const c of store.contacts.get()) {
       if (c.trust === 2 || c.request === 'incoming') continue;
+      if (memberKeys && !memberKeys.has(c.sign_pk)) continue;
       const cb = h('input', { type: 'checkbox' }) as HTMLInputElement;
       cb.addEventListener('change', () => {
         if (cb.checked) this.selected.add(c.id);
@@ -186,9 +212,12 @@ export class CreateGroupModal {
               if (!name) { err.textContent = tr('group.name_required'); return; }
               if (this.selected.size === 0) { err.textContent = tr('group.select_at_least_one_member'); return; }
               try {
-                await store.createGroup(name, [...this.selected]);
+                const version = store.contentVersion;
+                const id = await store.createGroup(name, [...this.selected]);
+                if (store.contentVersion !== version || !this.el.isConnected) return;
                 store.showToast(tr('group.group_created', { p0: (name) }));
                 close();
+                if (memberKeys) await store.selectChat({ kind: 'group', id });
               } catch (e) { err.textContent = tr('group.error') + errorText(e); }
             }),
           }, tr('group.create')) as HTMLButtonElement;

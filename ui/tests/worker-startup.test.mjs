@@ -69,6 +69,8 @@ try {
         await page.locator('#create-password').fill('local recovery test password');
         await page.locator('#create-confirm').fill('local recovery test password');
         await advance.click();
+        await page.locator('#create-pin').fill('804063');
+        await page.locator('#create-pin-confirm').fill('804063');
         // A local snapshot request proves the real worker started bootstrap.
         const bootstrap = page.context().waitForEvent('request', {
           predicate: req => new URL(req.url()).pathname === '/test-snapshot', timeout: 20_000,

@@ -259,8 +259,11 @@ fn passkey_enrollment_descriptor_and_open() {
     );
     assert_eq!(arr[0]["salt"].as_array().unwrap().len(), 32);
 
+    let tickets: Value = serde_json::from_str(&engine.quick_tickets().unwrap()).unwrap();
+    let ticket: Vec<u8> = serde_json::from_value(tickets["passkeys"][0][1].clone()).unwrap();
+    assert!(BrowserEngine::open_passkey(profile, &credential_id, &prf, &[], &slot_a, &[]).is_err());
     // Open via passkey PRF
-    let opened = BrowserEngine::open_passkey(profile, &credential_id, &prf, &slot_a, &[])
+    let opened = BrowserEngine::open_passkey(profile, &credential_id, &prf, &ticket, &slot_a, &[])
         .expect("open via passkey");
     assert_eq!(opened.take_metadata().unwrap(), r#"{"passkey":"enrolled"}"#);
 
@@ -271,13 +274,13 @@ fn passkey_enrollment_descriptor_and_open() {
     // Wrong PRF must be rejected
     let wrong_prf = [0x88u8; 32];
     assert!(
-        BrowserEngine::open_passkey(profile, &credential_id, &wrong_prf, &slot_a, &[]).is_err(),
+        BrowserEngine::open_passkey(profile, &credential_id, &wrong_prf, &ticket, &slot_a, &[]).is_err(),
         "wrong passkey PRF must fail"
     );
 
     // Wrong credential ID must be rejected
     assert!(
-        BrowserEngine::open_passkey(profile, &[0x11, 0x22], &prf, &slot_a, &[]).is_err(),
+        BrowserEngine::open_passkey(profile, &[0x11, 0x22], &prf, &ticket, &slot_a, &[]).is_err(),
         "wrong credential ID must fail"
     );
 }

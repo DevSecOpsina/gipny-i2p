@@ -35,10 +35,16 @@ async fn ntcp2_interoperates_with_pinned_native_i2pd() {
 async fn ntcp2_authenticates_a_live_public_netdb_peer() {
     configure();
     let mut attempts = 0;
+    // `prepare-netdb` lists public rows freshest first; the age and the
+    // handshake phase of each failure show whether old records or one
+    // interop step explains a red run.
+    let mut failures = Vec::new();
     for row in CANDIDATES.lines().filter(|row| row.contains("\tnetdb\t")) {
         configure();
         let bytes = base64_decode(row.split('\t').nth(1).unwrap()).unwrap();
         attempts += 1;
+        let published: f64 = row.split('\t').nth(4).unwrap().parse().unwrap();
+        let age_minutes = ((js_sys::Date::now() / 1000.0 - published) / 60.0).round();
         match probe(&bytes).await {
             Ok(receipt) => {
                 assert!(!receipt.target.ip().is_loopback());
@@ -46,13 +52,18 @@ async fn ntcp2_authenticates_a_live_public_netdb_peer() {
                 console_log!("NTCP2_PUBLIC_PASS attempts={attempts} {receipt:?}");
                 return;
             }
-            Err(error) => console_log!(
-                "NTCP2_PUBLIC_ATTEMPT target={} error={error:?}",
-                row.split('\t').next().unwrap()
-            ),
+            Err(error) => {
+                console_log!(
+                    "NTCP2_PUBLIC_ATTEMPT target={} age_minutes={age_minutes} error={error:?}",
+                    row.split('\t').next().unwrap()
+                );
+                failures.push(format!("{error:?}"));
+            }
         }
     }
-    panic!("no authenticated public NTCP2 session after {attempts} verified candidates");
+    panic!(
+        "no authenticated public NTCP2 session after {attempts} verified candidates: {failures:?}"
+    );
 }
 
 #[wasm_bindgen_test]

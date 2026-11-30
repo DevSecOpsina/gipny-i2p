@@ -1,8 +1,27 @@
 import { focusVoiceDialog } from './dialog';
 import type { App } from '../../app/app';
 import { h } from '../../app/view';
-import { t } from '../localization/i18n';
+import { getLocale, t } from '../localization/i18n';
 import { CLIP_RATE, CLIP_SECONDS, VoiceAudio, voiceFile, voiceTime } from './audio';
+
+export function playbackSpeedButton(media: HTMLAudioElement): HTMLButtonElement {
+  const rates = [1, 1.5, 2] as const;
+  const button = h('button', { class: 'btn btn-ghost voice-speed', type: 'button' });
+  const update = () => {
+    const speed = media.playbackRate.toLocaleString(getLocale());
+    button.textContent = speed + '×';
+    button.setAttribute('aria-label', t('voice.playback_speed', { speed }));
+  };
+  button.addEventListener('click', () => {
+    const rate = rates.find(value => value > media.playbackRate) ?? rates[0];
+    media.defaultPlaybackRate = rate;
+    media.playbackRate = rate;
+    update();
+  });
+  media.addEventListener('ratechange', update);
+  update();
+  return button;
+}
 
 export function recordClip(app: App, attach: (file: File) => Promise<void>): () => void {
   return app.openModal(close => {
@@ -29,7 +48,8 @@ export function recordClip(app: App, attach: (file: File) => Promise<void>): () 
       blocks.length = 0;
       url = URL.createObjectURL(file);
       status.textContent = t('voice.preview');
-      monitor.replaceChildren(h('audio', { src: url, controls: true, 'aria-label': t('voice.preview') }));
+      const preview = h('audio', { src: url, controls: true, 'aria-label': t('voice.preview') });
+      monitor.replaceChildren(preview, playbackSpeedButton(preview));
       pause.remove();
       action.textContent = t('chat.send');
     };

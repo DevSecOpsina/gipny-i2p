@@ -15,7 +15,7 @@ use emissary_core::{
 };
 use futures::future::{poll_fn, select, Either};
 use rand::{Rng, RngExt};
-use std::{net::SocketAddr, pin::Pin, time::Duration};
+use std::{cell::Cell, collections::HashSet, net::SocketAddr, pin::Pin, time::Duration};
 use wasm_bindgen::prelude::*;
 use zeroize::Zeroizing;
 
@@ -30,7 +30,12 @@ pub enum ProbeError {
     ClockSkew,
     InvalidFrame,
     RemoteTermination(u8),
-    Timeout,
+    /// The peer closed the TCP stream while we waited in the named handshake
+    /// phase (`SessionCreated`, `data phase`): it rejected or dropped us there.
+    Closed(&'static str),
+    /// The 20 s budget ran out in the named phase (`connect`, `SessionCreated`,
+    /// `data phase`): the peer stayed silent.
+    Timeout(&'static str),
 }
 
 /// Largest RouterInfo accepted from netDb files, snapshots or allowlists.
@@ -162,6 +167,34 @@ pub fn verified_peer(bytes: &[u8]) -> Result<VerifiedPeer, ProbeError> {
     })
 }
 
+/// A verified public RouterInfo that may become a probe or allowlist row.
+pub struct Ranked {
+    pub published_ms: u64,
+    pub address: SocketAddr,
+    pub hash: String,
+}
+
+/// Prefer recently published, verified routes. Deduplicate both identity and
+/// endpoint; hash order breaks ties so the allowlist is reproducible.
+pub fn freshest_endpoints(candidates: &[Ranked], limit: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..candidates.len()).collect();
+    order.sort_by(|&a, &b| {
+        candidates[b]
+            .published_ms
+            .cmp(&candidates[a].published_ms)
+            .then_with(|| candidates[a].hash.cmp(&candidates[b].hash))
+    });
+    let mut hashes = HashSet::new();
+    let mut endpoints = HashSet::new();
+    order
+        .into_iter()
+        .filter(|&i| {
+            hashes.insert(&candidates[i].hash) && endpoints.insert(candidates[i].address)
+        })
+        .take(limit)
+        .collect()
+}
+
 #[derive(Debug)]
 pub struct ProbeReceipt {
     pub peer: String,
@@ -171,13 +204,17 @@ pub struct ProbeReceipt {
     pub elapsed_ms: u128,
 }
 
-async fn read_exact(stream: &mut BrowserTcpStream, mut bytes: &mut [u8]) -> Result<(), ProbeError> {
+async fn read_exact(
+    stream: &mut BrowserTcpStream,
+    mut bytes: &mut [u8],
+    phase: &'static str,
+) -> Result<(), ProbeError> {
     while !bytes.is_empty() {
         let n = poll_fn(|cx| Pin::new(&mut *stream).poll_read(cx, bytes))
             .await
             .map_err(|_| ProbeError::Io("read"))?;
         if n == 0 {
-            return Err(ProbeError::Io("EOF"));
+            return Err(ProbeError::Closed(phase));
         }
         bytes = &mut bytes[n..];
     }
@@ -201,15 +238,20 @@ async fn write_all(stream: &mut BrowserTcpStream, mut bytes: &[u8]) -> Result<()
 
 pub async fn probe(bytes: &[u8]) -> Result<ProbeReceipt, ProbeError> {
     let peer = verified_peer(bytes)?;
-    let work = Box::pin(handshake(peer));
+    let phase = Cell::new("connect");
+    let work = Box::pin(handshake(peer, &phase));
     let timeout = BrowserRuntime::timer(Duration::from_secs(20));
-    match select(work, timeout).await {
+    let outcome = match select(work, timeout).await {
         Either::Left((result, _)) => result,
-        Either::Right(_) => Err(ProbeError::Timeout),
-    }
+        Either::Right(_) => Err(ProbeError::Timeout(phase.get())),
+    };
+    outcome
 }
 
-async fn handshake(peer: VerifiedPeer) -> Result<ProbeReceipt, ProbeError> {
+async fn handshake(
+    peer: VerifiedPeer,
+    phase: &Cell<&'static str>,
+) -> Result<ProbeReceipt, ProbeError> {
     let started = web_time::Instant::now();
     let mut stream = BrowserTcpStream::connect(peer.address)
         .await
@@ -261,10 +303,12 @@ async fn handshake(peer: VerifiedPeer) -> Result<ProbeReceipt, ProbeError> {
         .chain(options)
         .chain(padding)
         .collect();
+    phase.set("SessionRequest");
     write_all(&mut stream, &request).await?;
 
+    phase.set("SessionCreated");
     let mut created = [0_u8; 64];
-    read_exact(&mut stream, &mut created).await?;
+    read_exact(&mut stream, &mut created, "SessionCreated").await?;
     let y = Aes::new_decryptor(&hash, &next_iv).decrypt(&created[..32]);
     let remote_ephemeral = StaticPublicKey::try_from_bytes(&y).ok_or(ProbeError::InvalidFrame)?;
     noise.mix_hash(y);
@@ -287,7 +331,7 @@ async fn handshake(peer: VerifiedPeer) -> Result<ProbeReceipt, ProbeError> {
     }
     let padding_length = u16::from_be_bytes(options[2..4].try_into().unwrap()) as usize;
     let mut padding = vec![0; padding_length];
-    read_exact(&mut stream, &mut padding).await?;
+    read_exact(&mut stream, &mut padding, "SessionCreated padding").await?;
     noise.mix_hash(&created[32..]).mix_hash(padding);
     let mut confirmed = local_static.public().to_vec();
     // Continue the same Noise CipherState: SessionCreated consumed nonce 0,
@@ -317,16 +361,18 @@ async fn handshake(peer: VerifiedPeer) -> Result<ProbeReceipt, ProbeError> {
             .finalize_new(),
     );
     let mut sip = SipHash::new_initiator(temp.as_ref(), noise.state());
+    phase.set("SessionConfirmed");
     write_all(&mut stream, &confirmed).await?;
 
+    phase.set("data phase");
     let mut header = [0_u8; 2];
-    read_exact(&mut stream, &mut header).await?;
+    read_exact(&mut stream, &mut header, "data phase").await?;
     let length = sip.deobfuscate(u16::from_be_bytes(header)) as usize;
     if length < 16 {
         return Err(ProbeError::InvalidFrame);
     }
     let mut ciphertext = vec![0_u8; length];
-    read_exact(&mut stream, &mut ciphertext).await?;
+    read_exact(&mut stream, &mut ciphertext, "data phase").await?;
     let plaintext = ChaChaPoly::new(receive.as_ref())
         .decrypt(ciphertext)
         .map_err(|_| ProbeError::Authentication("data phase"))?;
@@ -402,4 +448,65 @@ pub async fn ntcp2_probe(
         "peer={} target={} authenticated_bytes={} blocks={} elapsed_ms={}",
         result.peer, result.target, result.authenticated_bytes, result.blocks, result.elapsed_ms
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{freshest_endpoints, Ranked};
+
+    fn ranked(published_ms: u64, address: &str, hash: &str) -> Ranked {
+        Ranked {
+            published_ms,
+            address: address.parse().unwrap(),
+            hash: hash.into(),
+        }
+    }
+
+    #[test]
+    fn newest_publication_comes_first_with_hash_tiebreak() {
+        let rows = [
+            ranked(1_000, "8.8.8.1:12000", "a"),
+            ranked(3_000, "8.8.8.2:12000", "c"),
+            ranked(3_000, "8.8.8.3:12000", "b"),
+            ranked(2_000, "8.8.8.4:12000", "d"),
+        ];
+        assert_eq!(freshest_endpoints(&rows, 10), [2, 1, 3, 0]);
+    }
+
+    #[test]
+    fn limit_keeps_the_freshest_not_the_first_listed() {
+        // Listed oldest first, as a hash-ordered netDb walk could present them.
+        let rows = [
+            ranked(10, "8.8.8.1:12000", "a"),
+            ranked(20, "8.8.8.2:12000", "b"),
+            ranked(30, "8.8.8.3:12000", "c"),
+            ranked(40, "8.8.8.4:12000", "d"),
+        ];
+        assert_eq!(freshest_endpoints(&rows, 2), [3, 2]);
+        assert!(freshest_endpoints(&rows, 0).is_empty());
+    }
+
+    #[test]
+    fn older_identity_on_the_same_endpoint_is_dropped() {
+        // A restarted router keeps its IP:port under a new identity; the old
+        // RouterInfo is still younger than 36 h but its key no longer listens.
+        let rows = [
+            ranked(500, "8.8.8.1:12000", "old-identity"),
+            ranked(900, "8.8.8.1:12000", "new-identity"),
+            ranked(100, "8.8.8.2:12000", "other"),
+        ];
+        let picked = freshest_endpoints(&rows, 10);
+        assert_eq!(picked, [1, 2]);
+        // The dropped duplicate does not consume a slot of the limit.
+        assert_eq!(freshest_endpoints(&rows, 2), [1, 2]);
+    }
+
+    #[test]
+    fn one_row_per_identity_hash() {
+        let rows = [
+            ranked(100, "8.8.8.1:12000", "same"),
+            ranked(200, "8.8.8.2:12000", "same"),
+        ];
+        assert_eq!(freshest_endpoints(&rows, 10), [1]);
+    }
 }

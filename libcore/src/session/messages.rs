@@ -259,7 +259,7 @@ impl SessionManager {
         buttons: Option<Vec<Vec<WireButton>>>,
     ) -> Result<()> {
         let local_id = edit_target_origin as i64;
-        let _ = self.db.update_message_body(local_id, &new_body);
+        if !self.db.try_update_message_body(local_id, &new_body)? { return Err(SessionError::State); }
         if let Some(b) = &buttons {
             if let Ok(bytes) = bincode::serialize(b) {
                 let _ = self

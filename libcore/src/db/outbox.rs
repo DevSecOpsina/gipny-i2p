@@ -37,10 +37,12 @@ impl Db {
             }
         }
         self.with_tx(|tx| {
+            Self::require_reply_target(tx, group.reply_to, None, Some(group.group_id))?;
             tx.execute(
-                "INSERT INTO messages (group_id, sender_sign_pk, direction, body, sent_at, expires_at, reply_to)
-                 VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6)",
-                params![group.group_id, group.sender_sign_pk, group.body, group.sent_at, group.expires_at, group.reply_to],
+                "INSERT INTO messages (group_id, sender_sign_pk, direction, body, sent_at, expires_at, reply_to,rich_activity)
+                 VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, ?7)",
+                params![group.group_id, group.sender_sign_pk, group.body, group.sent_at, group.expires_at, group.reply_to,
+                    group.reply_to.is_some() && Self::rich_activity(group.body)],
             )?;
             let id = tx.last_insert_rowid();
             for (prefix, value) in [("buttons", group.buttons), ("sound", group.notify_sound)] {

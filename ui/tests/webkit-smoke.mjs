@@ -110,7 +110,9 @@ try {
   await page.locator('#create-confirm').fill(PASS);
   await next.click();
   await step(3);
-  assert.equal(await page.locator('.auth-create-step[data-step="3"] input').count(), 0, 'Browser does not offer native-only duress settings');
+  await page.locator('#create-pin').fill('804063');
+  await page.locator('#create-pin-confirm').fill('804063');
+  assert.equal(await page.locator('.auth-create-step[data-step="3"] #create-duress').count(), 0, 'Browser does not offer native-only duress settings');
   await next.click();
   const created = Date.now();
   // Nothing is on its way without a network service: the chats open at once.
@@ -118,11 +120,27 @@ try {
   say(`main view ${((Date.now() - created) / 1000).toFixed(1)} s after Create`);
   if (!main.banner || !/is-offline/.test(main.banner.className) || !/no network service on this hosting/i.test(main.banner.text)) throw new Error(`main view banner does not name the missing network service: ${JSON.stringify(main.banner)}`);
   if (/is-retrying/.test(main.banner.className)) throw new Error('banner promises a retry that nothing arms');
+  await page.locator('.sidebar button[title="Lock"]').click();
+  const unlock = page.locator('.login-cyber .auth-actions .btn');
+  await page.locator('#unlock-password[inputmode="numeric"]').waitFor({ state: 'visible' });
+  await page.locator('#unlock-password').fill('804063');
+  await unlock.click();
+  await until('main after PIN unlock', st => st.main, 60_000);
   // The profile survives a reload: OPFS and the vault slots persisted in WebKit.
   await page.reload({ waitUntil: 'load' });
   await page.locator('#unlock-password').waitFor({ state: 'visible', timeout: 30_000 });
   assert.equal(await page.locator('.login-cyber .auth-title').textContent(), PROFILE, 'Reload selects the remembered profile for unlocking');
   assert.equal(await page.locator('.main').count(), 0, 'Reload does not unlock a remembered profile');
+  await page.waitForFunction(() => !document.querySelector('.login-cyber .auth-actions .btn')?.disabled);
+  assert.equal(await page.locator('#unlock-password').getAttribute('autocomplete'), 'current-password');
+  const cold = await page.evaluate(async profile => {
+    const client = window.__gipnyClient;
+    const status = await client.invoke('vault_status', { profile });
+    const accepted = await client.invoke('vault_unlock', { profile, pass: '804063', quickPin: true }).then(() => true, () => false);
+    return { status, accepted };
+  }, PROFILE);
+  assert.equal(cold.status.pin_available, false);
+  assert.equal(cold.accepted, false, 'a new document requires the primary password');
   await page.locator('.auth-other-profiles').click();
   const list = await until('saved profile row', st => !st.main && st.profiles.includes(PROFILE), 30_000);
   assert.equal(list.profiles.filter(name => name === PROFILE).length, 1, 'Exactly one saved profile row is visible after reload');

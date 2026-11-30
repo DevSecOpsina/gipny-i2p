@@ -19,6 +19,8 @@ mod file_transfer;
 pub use file_transfer::FileBatch;
 mod delivery_receipt;
 pub use delivery_receipt::DeliveryReceipt;
+mod organizer;
+pub use organizer::{PersonalItem, PERSONAL_FILE_LIMIT};
 mod message_commit;
 pub use message_commit::{IncomingCommit, MessageLifetime, NewOutgoingDm};
 mod group_wire;

@@ -19,7 +19,8 @@ impl Core {
         if !UI_DATA_KEYS.contains(&key) {
             return Err(CoreError::NotFound);
         }
-        if json.len() > MAX_UI_DATA_BYTES {
+        let limit = if key == "avatars" { 2 * 1024 * 1024 } else { MAX_UI_DATA_BYTES };
+        if json.len() > limit {
             return Err(CoreError::Db(gipny_libcore::db::DbError::TooLarge));
         }
         self.db.set_setting(&format!("ui_{key}"), json.as_bytes())?;

@@ -33,15 +33,17 @@ impl Db {
         &self,
         contact_id: i64,
         limit: i64,
-    ) -> Result<Vec<(Attachment, i64)>> {
+    ) -> Result<Vec<(Attachment, i64, bool)>> {
         self.with_conn(|c| {
             c.prepare_cached(
-                "SELECT a.id, a.message_id, a.name, a.size, a.key, a.path, a.chunk_size, m.sent_at
+                "SELECT a.id, a.message_id, a.name, a.size, a.key, a.path, a.chunk_size, m.sent_at,
+                  CASE WHEN substr(m.body,1,8)='GIPNY/1 ' AND json_valid(substr(m.body,9))
+                       THEN COALESCE(json_extract(substr(m.body,9),'$.kind')='spoiler',0) ELSE 0 END
              FROM attachments a JOIN messages m ON m.id = a.message_id
              WHERE m.contact_id = ?1 ORDER BY m.id DESC LIMIT ?2",
             )?
             .query_map(params![contact_id, limit], |r| {
-                Ok((map_attachment(r)?, r.get(7)?))
+                Ok((map_attachment(r)?, r.get(7)?, r.get(8)?))
             })?
             .collect_rows()
         })
@@ -51,15 +53,17 @@ impl Db {
         &self,
         group_id: &[u8],
         limit: i64,
-    ) -> Result<Vec<(Attachment, i64)>> {
+    ) -> Result<Vec<(Attachment, i64, bool)>> {
         self.with_conn(|c| {
             c.prepare_cached(
-                "SELECT a.id, a.message_id, a.name, a.size, a.key, a.path, a.chunk_size, m.sent_at
+                "SELECT a.id, a.message_id, a.name, a.size, a.key, a.path, a.chunk_size, m.sent_at,
+                  CASE WHEN substr(m.body,1,8)='GIPNY/1 ' AND json_valid(substr(m.body,9))
+                       THEN COALESCE(json_extract(substr(m.body,9),'$.kind')='spoiler',0) ELSE 0 END
              FROM attachments a JOIN messages m ON m.id = a.message_id
              WHERE m.group_id = ?1 ORDER BY m.id DESC LIMIT ?2",
             )?
             .query_map(params![group_id, limit], |r| {
-                Ok((map_attachment(r)?, r.get(7)?))
+                Ok((map_attachment(r)?, r.get(7)?, r.get(8)?))
             })?
             .collect_rows()
         })

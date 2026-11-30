@@ -1,3 +1,4 @@
+import { previewText } from './rich-message';
 import { errorText } from '../../app/error-text';
 import { t as tr } from '../localization/i18n';
 import { Api, type SearchHit } from '../../app/api';
@@ -99,7 +100,7 @@ export class SearchModal {
           h('span', { class: 'search-where' }, where),
           h('span', { class: 'search-when' }, `${fmtDate(hit.message.sent_at)} ${fmtTime(hit.message.sent_at)}`),
         ),
-        h('div', { class: 'search-snippet' }, this.snippet(hit.message.body, needle)),
+        h('div', { class: 'search-snippet' }, this.snippet(previewText(hit.message.body), needle)),
       );
       this.results.appendChild(row);
     }

@@ -23,10 +23,10 @@ class Element {
 function documentFixture(source = html) {
   const text = [...source.matchAll(/data-i18n="([^"]+)"/g)].map(match => new Element({ i18n: match[1] }));
   const aria = [...source.matchAll(/data-i18n-aria="([^"]+)"/g)].map(match => new Element({ i18nAria: match[1] }));
-  const buttons = ['en', 'ru', 'uk', 'de', 'km', 'vi', 'hi', 'zh'].map(language => new Element({ language }));
+  const buttons = ['en', 'ru', 'uk', 'de', 'km', 'vi', 'hi', 'zh', 'es'].map(language => new Element({ language }));
   const description = new Element();
   const openGraph = Object.fromEntries(['title', 'description', 'locale', 'locale:alternate'].map(key => [key, new Element()]));
-  const alternates = [openGraph['locale:alternate'], ...Array.from({ length: 6 }, () => new Element())];
+  const alternates = [openGraph['locale:alternate'], ...Array.from({ length: Object.keys(locales).length - 2 }, () => new Element())];
   const languageSwitch = new Element();
   const browserLinks = [...source.matchAll(/data-browser-app\b/g)].map(() => new Element());
   const nativeOpen = [...source.matchAll(/data-native-open\b/g)].map(() => new Element());
@@ -41,11 +41,13 @@ function documentFixture(source = html) {
   };
 }
 
-test('all eight languages cover every rendered string and accessible label', () => {
+test('all supported languages cover every rendered string and accessible label', () => {
   const expected = [...new Set([...translationKeys, ...catalogKeys, 'title', 'description'])].sort();
   assert.deepEqual(Object.keys(messages.en).sort(), expected);
   assert.deepEqual(Object.keys(messages.ru).sort(), expected);
-  assert.equal(Object.keys(messages).length, 8);
+  assert.equal(resolveLanguage('', ['es-MX']), 'es');
+  assert.equal(resolveLanguage('', [], ['ñ']), 'es');
+  assert.deepEqual(Object.keys(messages).sort(), Object.keys(locales).sort());
   for (const [lang, copy] of Object.entries(messages)) {
     assert.deepEqual(Object.keys(copy).sort(), expected, lang);
     for (const [key, value] of Object.entries(copy)) assert.ok(value.trim(), `${lang}: ${key}`);
@@ -426,7 +428,7 @@ function blocks(source, expression) {
 }
 
 test('mobile controls expose flags and readable names, with safe-area space for both persistent actions', async () => {
-  const names = { en: 'English', ru: 'Русский', uk: 'Українська', de: 'Deutsch', km: 'ខ្មែរ', vi: 'Tiếng Việt', hi: 'हिन्दी', zh: '中文' };
+  const names = { en: 'English', ru: 'Русский', uk: 'Українська', de: 'Deutsch', km: 'ខ្មែរ', vi: 'Tiếng Việt', hi: 'हिन्दी', zh: '中文', es: 'Español' };
   for (const [lang, name] of Object.entries(names)) {
     const button = html.match(new RegExp(`<button[^>]+data-language="${lang}"[^>]*>(.*?)</button>`))[1];
     assert.ok(button.includes(name));
@@ -558,8 +560,8 @@ test('iOS landing hides every native-app action', () => {
 test('web copy promises full feature parity and two intermediate tunnel hops in every language', async () => {
   const experimental = /experimental|эксперимент|експеримент|experimentell|សាកល្បង|thử nghiệm|प्रायोगिक|实验/i;
   const missingExport = /not implemented|не реализован|не реалізован|nicht implementiert|មិនទាន់មាន|chưa hỗ trợ|उपलब्ध नहीं|暂不支持/i;
-  const twoHops = /two intermediate|два промежуточных|два проміжні|zwei Zwischenrouter|អន្តរការីពីរ|hai bộ định tuyến trung gian|दो मध्यवर्ती|两个中间/i;
-  const threeHops = /three intermediate|три промежуточных|три проміжні|drei Zwischenrouter|អន្តរការីបី|ba bộ định tuyến trung gian|तीन मध्यवर्ती|三个中间/i;
+  const twoHops = /dos enrutadores intermedios|two intermediate|два промежуточных|два проміжні|zwei Zwischenrouter|អន្តរការីពីរ|hai bộ định tuyến trung gian|दो मध्यवर्ती|两个中间/i;
+  const threeHops = /tres enrutadores intermedios|three intermediate|три промежуточных|три проміжні|drei Zwischenrouter|អន្តរការីបី|ba bộ định tuyến trung gian|तीन मध्यवर्ती|三个中间/i;
   for (const [lang, copy] of Object.entries(messages)) {
     assert.doesNotMatch(copy.browserStatus, experimental, lang);
     assert.doesNotMatch(copy.browserTimeline, /under validation|проходит проверку|перевіряється|validiert|ក្រោមការបញ្ជាក់|đang được xác thực|सत्यापनाधीन|正在验证中/i, lang);
@@ -722,7 +724,7 @@ test('delayed non-English layouts select their language, preserve non-English lo
 
 test('new website translations retain protocol names and browser technology names', () => {
   const terms = ['I2P', 'i2pd', 'X3DH', 'Double Ratchet', 'Argon2id', 'SQLCipher', 'OPFS', 'WebAssembly', 'WSS', 'WebRTC', 'Ed25519', 'X25519', 'TOTP', 'NTCP2', 'PRF', 'XChaCha20-Poly1305', 'SHA-256', 'systemd --user', 'enable-linger', 'launchd', 'GitHub Pages', 'Web Worker', 'Worker', 'Workers', 'Android Keystore', 'SSU2', 'CDN', 'TURN'];
-  for (const lang of ['uk', 'de', 'km', 'vi', 'hi', 'zh']) for (const [key, english] of Object.entries(messages.en)) {
+  for (const lang of ['uk', 'de', 'km', 'vi', 'hi', 'zh', 'es']) for (const [key, english] of Object.entries(messages.en)) {
     for (const term of terms) if (english.includes(term)) assert.ok(messages[lang][key].includes(term), `${lang}: ${key} retains ${term}`);
   }
 });

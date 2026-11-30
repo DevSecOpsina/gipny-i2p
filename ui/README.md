@@ -24,7 +24,7 @@
 | `vite.browser.config.ts` | Отдельная PWA сборка, manifest и Service Worker |
 
 `src/features/settings/about.ts` показывает отдельное описание хранения, доставки и безопасности
-для браузерного режима; его тексты поддерживаются на всех 8 языках интерфейса (`ru`, `en`, `uk`, `de`, `km`, `vi`, `hi`, `zh`).
+для браузерного режима; его тексты поддерживаются на всех 9 языках интерфейса (`ru`, `en`, `uk`, `de`, `km`, `vi`, `hi`, `zh`, `es`).
 
 ## Особенности и границы браузерного режима
 
@@ -60,10 +60,10 @@
 
 | Файл | За что отвечает |
 |---|---|
-| `src/features/localization/i18n.ts`, `src/features/localization/locales/{en,ru,uk,de,km,vi,hi,zh}.ts` | Язык устройства и системных раскладок (`detectLang`, `detectKeyboardLang`, `detectSystemLangs`), общий список 8 языков (`LANGS`), типизированные ключи и полные словари; [правила поддержки](../docs/localization.md) |
+| `src/features/localization/i18n.ts`, `src/features/localization/locales/{en,ru,uk,de,km,vi,hi,zh,es}.ts` | Язык устройства и системных раскладок (`detectLang`, `detectKeyboardLang`, `detectSystemLangs`), общий список 9 языков (`LANGS`), типизированные ключи и полные словари; [правила поддержки](../docs/localization.md) |
 | `src/features/onboarding/language-picker.ts`, `src/app/error-text.ts` | Выбор языка до входа (флаги и названия на родном языке), первый запуск с выбором раскладок и отображение известных ошибок backend |
-| `tests/localization.test.mjs` | DOM-проверки 8 языков, определения языка по системе/раскладке, черновика, подписок и вывода недоверенного текста |
-| `tests/layout.test.mjs` | Playwright-проверка единого адаптивного дизайна (316 комбинаций экранов, светлой/тёмной тем, ширин 360×740 / 412×892 / 768×1024 / 1100×720, экранной клавиатуры и 8 языков) без горизонтального переполнения и перекрытий |
+| `tests/localization.test.mjs` | DOM-проверки 9 языков, определения языка по системе/раскладке, черновика, подписок и вывода недоверенного текста |
+| `tests/layout.test.mjs` | Playwright-проверка единого адаптивного дизайна (336 комбинаций экранов, светлой/тёмной тем, ширин 360×740 / 412×892 / 768×1024 / 1100×720, экранной клавиатуры и 9 языков) без горизонтального переполнения и перекрытий |
 | `tests/webview-compat.test.mjs` | После `npm run build`: каждый скрипт `dist/` парсится без синтаксиса новее Chromium 83 (`\|\|=`, static blocks, top-level await…) и не вызывает API без шима |
 | `src/compat.ts` | Первый импорт `main.ts`: шимы `replaceChildren`, `Object.hasOwn`, `crypto.randomUUID` для WebView ниже Chromium 93; в новых движках ничего не делает |
 | `src/main.ts` | Точка входа |
@@ -83,7 +83,7 @@
 | `src/features/identity/qr-scan.ts`, `src/features/identity/qr-worker.ts` | Камера и распознавание QR (`jsqr`); разрешение у Android спрашивает сам webview (wry), отказ и отсутствие камеры — сообщением. У камеры просится 2560×1920; каждый раунд — весь кадр в 1280, через раз центральный квадрат (80 % короткой стороны) в полном разрешении, каждый 4-й — весь кадр в 2048 с инверсией: карточка — плотный код (~177 модулей), с 1080p-потока его читает только центральный проход. Декодирование в Worker (ImageBitmap → OffscreenCanvas): на телефоне проход стоит 150–900 мс и в главном потоке дёргал бы превью; без Worker/OffscreenCanvas — те же проходы в главном потоке |
 | `src/features/groups/group.ts` | `GroupModal`, `CreateGroupModal` |
 | `src/features/identity/identity.ts` | `IdentityModal` — «моя карточка»: QR карточки (`Api.qrSvg` → команда `qr_svg`, рисует Rust), само значение карточки, имя, аватарка |
-| `src/features/settings/settings.ts` | `SettingsModal`: ручная проверка (`checkUpdate`), установка (`installUpdate`), перезапуск для подготовленного обновления (`restartApp`) и переключатель автообновления (`getAutoUpdate`/`setAutoUpdate`), а также настройки приватности, профиля, темы, 8 языков и экранной клавиатуры |
+| `src/features/settings/settings.ts` | `SettingsModal`: ручная проверка (`checkUpdate`), установка (`installUpdate`), перезапуск для подготовленного обновления (`restartApp`) и переключатель автообновления (`getAutoUpdate`/`setAutoUpdate`), а также настройки приватности, профиля, темы, 9 языков и экранной клавиатуры |
 | `src/features/settings/about.ts` | `AboutModal` — «О gipny и безопасности». Каждое утверждение должно совпадать с кодом (ссылки в комментарии к классу) |
 | `src/features/identity/avatars.ts`, `src/features/identity/avatar-picker.ts`, `public/avatars.webp` | Аватарки: спрайт 6×4 по 96 px (≈47 КБ) из гравюр в общественном достоянии, случайная по ключу (`avatarIndex`), выбор человека хранится в хранилище (`get/set_ui_data` ключ `avatars`); источники — в комментарии в `avatars.ts`. Новый набор: пересобрать спрайт тем же размером сетки и обновить `avatarNames()` |
 | `src/app/icons.ts` | SVG-иконки `icon(name)` и иллюстрации (`emptyChatArt`, `networkArt`) |
@@ -126,7 +126,7 @@
 ## Инварианты и грабли
 
 - **Фреймворка нет.** Компонент — наследник абстрактного `View` (`app/view.ts`) с полем `el`; подписки делаются через `this.sub(signal, fn)` и снимаются в `destroy()`.
-- **Интерфейс поддерживает 8 локалей (`ru`, `en`, `uk`, `de`, `km`, `vi`, `hi`, `zh`).** Новая подпись, ошибка, placeholder, tooltip и aria-label добавляются во все 8 словарей. Не переводите данные пользователя и протокольные ключи. См. [локализацию](../docs/localization.md).
+- **Интерфейс поддерживает 9 локалей (`ru`, `en`, `uk`, `de`, `km`, `vi`, `hi`, `zh`, `es`).** Новая подпись, ошибка, placeholder, tooltip и aria-label добавляются во все 9 словарей. Не переводите данные пользователя и протокольные ключи. См. [локализацию](../docs/localization.md).
 - **`localStorage` — только для удобств отдельного устройства;** всё важное хранится в бэкенде.
 - **Длинные адреса i2p (516+ символов без пробелов) ломают раскладку.** Фикстуры в `dev/mock.ts` это ловят, проверяйте в превью.
 
@@ -163,7 +163,7 @@ TypeScript и UI-тесты. [Browser router WASM](../.github/workflows/browser-
 Начальный размер, resize, rotation и изменение высоты панели обновляют бюджет,
 без зависимости от `dvh` (Chromium 83). Реальная геометрия устройств требует CI.
 
-First launch uses the existing App lifecycle, with eight flagged endonyms and
+First launch uses the existing App lifecycle, with nine flagged endonyms and
 keyboard layout selection (English mandatory). Existing explicit preferences
 skip setup. Valid site `?lang=` values are hints only on unconfigured devices.
 The keyboard owns a single pixel height budget for the shell and fixed modals;
@@ -232,7 +232,7 @@ mlock/mprotect or guaranteed physical erasure. The I2P-only profile move is a be
 requirement, not yet a working feature. Native
 agent commands, DHT and duress are not implemented.
 
-Keep all 8 dictionaries (`ru`, `en`, `uk`, `de`, `km`, `vi`, `hi`, `zh`), DTOs, events, Store handlers and mocks consistent across
+Keep all 9 dictionaries (`ru`, `en`, `uk`, `de`, `km`, `vi`, `hi`, `zh`, `es`), DTOs, events, Store handlers and mocks consistent across
 clients. App builds, UI execution and real-browser scenarios run in GitHub Actions;
 new source changes still need their own results. See the [browser guide](../docs/browser-messenger.md)
 and [file-transfer contract](../docs/file-transfer.md) for operating limits.

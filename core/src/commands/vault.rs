@@ -64,6 +64,7 @@ pub(crate) async fn set_max_attempts(
 pub(crate) async fn verify_screen_password(
     profile: String,
     pass: String,
+    quick_pin: Option<bool>,
     ctx: State<'_, AppCtx>,
 ) -> Result<(), String> {
     use gipny_libcore::security::UnlockOutcome;
@@ -74,6 +75,10 @@ pub(crate) async fn verify_screen_password(
     let vault = ctx.vault.lock().await.clone().ok_or("locked")?;
     let dir = crate::profile_dir(&ctx, &profile)?;
     let decoy = ctx.decoy_session.load(std::sync::atomic::Ordering::Acquire);
+    if quick_pin == Some(true) {
+        if decoy { return Err("PIN unavailable".into()); }
+        return vault.unlock_quick_pin(crate::boot_session::id(), &pass).map(|_| ()).map_err(err);
+    }
     let result = crate::lifecycle::unlock_profile_vault(&ctx, &profile, &dir, &vault, &pass).await;
     match result {
         Ok(UnlockOutcome::Primary(_)) if !decoy => Ok(()),

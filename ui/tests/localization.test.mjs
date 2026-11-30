@@ -29,7 +29,7 @@ ui.mockIPC((cmd, args) => {
   if (cmd === 'message_files') return Object.fromEntries((args?.messageIds ?? []).map(id => [id, { attachments: [], progress: [] }]));
   if (cmd === 'log_settings' && logSettings instanceof Error) return Promise.reject(logSettings);
   const responses = {
-    get_contact_folders: [], get_avatar_choices: {}, get_chat_prefs: { ttlSecs: null, ttlChosen: true },
+    get_contact_note: '', get_contact_folders: [], get_avatar_choices: {}, get_chat_prefs: { ttlSecs: null, ttlChosen: true },
     list_attachments: [], files_progress: [], list_group_members: [], list_media_contact: [], list_media_group: [],
     link_stats: { our_hops: 2, their_hops: 2, padded: true, route: 'relay', rtt_ms: null }, get_relay_info: null, get_relay_address: '', my_b32: '',
     update_configured: false, list_apk_artifacts: { version: '0.4.18', artifacts: [] },
@@ -398,7 +398,7 @@ test('first-launch setup follows App lifecycle, keeps layout choices, and comple
   try {
     assert.ok(app.el.querySelector('.language-setup'));
     const boxes = app.el.querySelectorAll('input[type=checkbox]');
-    assert.equal(boxes.length, 8);
+    assert.equal(boxes.length, LANGS.length);
     assert.ok(boxes[1].checked && boxes[1].disabled, 'English cannot be removed');
     boxes[3].checked = true; boxes[3].dispatchEvent(new win.Event('change'));
     boxes[0].checked = false; boxes[0].dispatchEvent(new win.Event('change'));
@@ -507,7 +507,7 @@ test('setup merges keyboard detection resolved after App mounts without overridi
   }
 });
 
-test('site language hints accept only the eight exact locale IDs', () => {
+test('site language hints accept only the supported locale IDs', () => {
   for (const { id } of LANGS) assert.equal(ui.languageHint(`?lang=${id}`), id);
   for (const query of ['', '?lang=xx', '?lang=EN', '?lang=en-US', '?lang=%3Cscript%3E']) {
     assert.equal(ui.languageHint(query), null);
@@ -520,6 +520,7 @@ test('language is available before login and preserves the complete creation wiz
   setLang('ru');
   const app = new App(store); document.body.append(app.el);
   const draft = { step: 3, displayName: 'Alice', password: 'private-passphrase', confirmation: 'private-passphrase',
+    pin: '804063', pinConfirmation: '804063', quickMethod: 'pin',
     duressPassword: 'different-duress', wipeOnDuress: false, maxAttempts: '7', advancedOpen: true };
   app.current.restoreDraft(draft);
   assert.equal(app.el.querySelector('.auth-language option[value=de]').textContent, '🇩🇪 Deutsch');
@@ -1050,6 +1051,146 @@ test('switching languages preserves unsent text, attachments, reply, editor and 
   app.destroy(); assert.equal(store.messages.subs.size, 0);
 });
 
+test('broadcast retries only failed recipients and uses each private chat lifetime', async () => {
+  const store = chatStore(), alice = store.contacts.get()[0];
+  store.contacts.set([alice, { ...alice, id: 2, sign_pk: 'b', name: 'Bob' }, { ...alice, id: 3, trust: 2 }]);
+  const app = new App(store); document.body.append(app.el);
+  const original = { sendMessage: Api.sendMessage, getChatPrefs: Api.getChatPrefs };
+  const sent = [];
+  Api.sendMessage = async (id, body, files, ttl) => { sent.push([id, body, ttl]); if (sent.length === 2) throw Error('retry'); return 1; };
+  Api.getChatPrefs = async () => ({ ttlSecs: 80, chatTtlSecs: { 'contact:2': 60 } });
+  try {
+    app.el.querySelector('.sidebar-actions button').click();
+    [...document.querySelectorAll('[role=menuitem]')].find(b => b.textContent === t('organizer.broadcast')).click();
+    const dialog = document.querySelector('[role=dialog]'), field = dialog.querySelector('textarea');
+    field.value = 'hello'; field.dispatchEvent(new win.Event('input'));
+    const checks = [...dialog.querySelectorAll('input[type=checkbox]')];
+    assert.equal(checks.length, 2);
+    for (const check of checks) check.click();
+    const send = dialog.querySelector('.modal-footer button:last-child');
+    send.click(); await tick();
+    assert.deepEqual(checks.map(c => c.checked), [false, true]);
+    send.click(); await tick();
+    assert.deepEqual(sent, [[1, 'hello', 80], [2, 'hello', 60], [2, 'hello', 60]]);
+  } finally { Object.assign(Api, original); app.destroy(); }
+});
+
+test('unread sidebar filter combines groups and contacts across collapsed folders', async () => {
+  const store = chatStore(), app = new App(store); document.body.append(app.el);
+  try {
+    store.unread.set(new Map([['group:team', 1], ['contact:1', 2]]));
+    const toggle = app.el.querySelector('.sidebar-search-wrap button');
+    toggle.click();
+    assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+    assert.ok(app.el.querySelector('[data-list-key="group:team"]'));
+    assert.ok(app.el.querySelector('[data-list-key="contact:1"]'));
+    store.unread.set(new Map([['group:team', 1]]));
+    assert.equal(app.el.querySelector('[data-list-key="contact:1"]'), null);
+  } finally { app.destroy(); }
+});
+
+test('a private note can be edited in the contact card, and a conflict keeps the draft', async () => {
+  const store = chatStore(), app = new App(store);
+  document.body.append(app.el);
+  const original = { getContactNote: Api.getContactNote, saveContactNote: Api.saveContactNote };
+  Api.getContactNote = async () => 'from class';
+  let args;
+  Api.saveContactNote = async (...input) => { args = input; return false; };
+  try {
+    app.openModal(close => new ui.ContactModal(store, app, 1, close).el);
+    await tick();
+    const modal = document.querySelector('[role=dialog]');
+    const field = modal.querySelector('textarea');
+    assert.equal(field.value, 'from class');
+    field.value = 'local draft';
+    modal.querySelector('.modal-footer button:last-child').click();
+    await tick();
+    assert.deepEqual(args, [1, store.contacts.get()[0].sign_pk, 'from class', 'local draft']);
+    assert.equal(field.value, 'local draft');
+    assert.ok(modal.isConnected && modal.textContent.includes(t('contact.note_changed')));
+    app.closeModals();
+    assert.equal(field.value, '');
+  } finally { Object.assign(Api, original); app.destroy(); }
+});
+
+test('requests show locally shared groups by signing key before acceptance', async () => {
+  const store = chatStore();
+  const request = { ...store.contacts.get()[0], request: 'incoming' };
+  const groups = [{ id: 'team', name: '<Team>' }, { id: 'other', name: 'Other' }];
+  const original = { listGroups: Api.listGroups, listContacts: Api.listContacts, listGroupMembers: Api.listGroupMembers };
+  const read = [];
+  const other = deferred();
+  Api.listGroups = async () => groups;
+  Api.listContacts = async () => [request];
+  Api.listGroupMembers = async id => {
+    read.push(id);
+    return id === 'team' ? [{ ...request, name: 'Different name', is_self: false }] : other.promise;
+  };
+  store.groupMembers.set(new Map());
+  const app = new App(store);
+  document.body.append(app.el);
+  try {
+    await store.refreshAll();
+    other.resolve([{ ...request, sign_pk: 'different-key', is_self: false }]);
+    await tick();
+    const row = app.el.querySelector('.contact.request');
+    assert.deepEqual(read.sort(), ['other', 'team']);
+    assert.equal(row.querySelector('.request-groups').textContent, t('sidebar.groups_in_common', { groups: '<Team>' }));
+    assert.equal(row.querySelector('team'), null);
+    assert.ok(row.querySelector('[data-list-key="accept-1"]'));
+    store.groupMembers.set(new Map([['team', [{ ...request, is_self: true }]]]));
+    assert.equal(app.el.querySelector('.request-groups'), null);
+  } finally { other.resolve([]); Object.assign(Api, original); app.destroy(); }
+});
+
+test('a membership read from a locked profile cannot fill a later group cache', async () => {
+  const store = chatStore();
+  const original = { listGroupMembers: Api.listGroupMembers, listProfiles: Api.listProfiles }, late = deferred();
+  Api.listGroupMembers = () => late.promise;
+  Api.listProfiles = async () => [];
+  try {
+    store.groupMembers.set(new Map());
+    const loading = store.loadRequestGroupMembers(store.groups.get());
+    await store.lock();
+    store.groups.set([{ id: 'team', name: 'New profile group' }]);
+    late.resolve([{ sign_pk: 'previous-profile-key' }]);
+    await loading;
+    assert.equal(store.groupMembers.get().size, 0);
+  } finally { Object.assign(Api, original); }
+});
+
+test('a new group from existing members includes only selected eligible contacts', async () => {
+  const store = chatStore();
+  const alice = store.contacts.get()[0];
+  const bob = { ...alice, id: 2, sign_pk: 'bob', name: 'Bob' };
+  const outsider = { ...bob, id: 3, sign_pk: 'outsider', name: 'Outsider' };
+  const blocked = { ...bob, id: 4, sign_pk: 'blocked', trust: 2 };
+  const incoming = { ...bob, id: 5, sign_pk: 'incoming', request: 'incoming' };
+  store.contacts.set([alice, bob, outsider, blocked, incoming]);
+  store.groupMembers.set(new Map([['team', [alice, bob, blocked, incoming].map(c => ({ ...c, is_self: false }))]]));
+  const app = new App(store);
+  document.body.append(app.el);
+  try {
+    app.openModal(close => new ui.GroupModal(store, app, 'team', close).el);
+    const button = [...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent === t('group.new_from_members'));
+    assert.ok(button && !button.disabled);
+    button.click();
+    const modal = document.querySelector('[role=dialog]');
+    const checks = [...modal.querySelectorAll('input[type=checkbox]')];
+    assert.equal(checks.length, 2);
+    assert.ok(checks.every(c => !c.checked));
+    checks[1].click();
+    modal.querySelector('input.input').value = 'Android';
+    let created, opened;
+    store.createGroup = async (...args) => { created = args; return 'new-id'; };
+    store.selectChat = async target => { opened = target; };
+    modal.querySelector('.modal-footer button:last-child').click();
+    await tick();
+    assert.deepEqual(created, ['Android', [bob.id]]);
+    assert.deepEqual(opened, { kind: 'group', id: 'new-id' });
+  } finally { app.destroy(); }
+});
+
 test('all modal families render every language without translating user content', async () => {
   const store = chatStore(); const app = new App(store); document.body.append(app.el);
   const noop = () => {};
@@ -1463,15 +1604,16 @@ test('theme-init sets dark by default and preserves explicit light, dark, and sy
   assert.equal(runInit('invalid'), 'dark', 'theme-init ignores unrecognized values and keeps dark default');
 });
 
-test('all eight languages use system preference order and keyboard hints without losing explicit choices', () => {
-  const locales = { ru: 'ru-RU', en: 'en-GB', uk: 'uk-UA', de: 'de-DE', km: 'km-KH', vi: 'vi-VN', hi: 'hi-IN', zh: 'zh-CN' };
+test('all supported languages use system preference order and keyboard hints without losing explicit choices', () => {
+  const locales = { ru: 'ru-RU', en: 'en-GB', uk: 'uk-UA', de: 'de-DE', km: 'km-KH', vi: 'vi-VN', hi: 'hi-IN', zh: 'zh-CN', es: 'es-ES' };
   assert.deepEqual(LANGS.map(({ id }) => id), Object.keys(locales));
   for (const [lang, locale] of Object.entries(locales)) {
     assert.equal(ui.detectLang(null, [locale]), lang);
     assert.equal(ui.detectLang(lang, ['ru-RU'], true), lang);
     setLang(lang); assert.equal(ui.getLocale(), locale);
   }
-  const layouts = { ru: ['Ы', 'Ъ', 'Э'], uk: ['І', 'Ї', 'Є'], de: ['Ä', 'Ö', 'Ü'], km: ['ក'], vi: ['đ'], hi: ['क'], zh: ['中'] };
+  assert.equal(ui.detectLang(null, ['es-MX']), 'es');
+  const layouts = { es: ['Ñ'], ru: ['Ы', 'Ъ', 'Э'], uk: ['І', 'Ї', 'Є'], de: ['Ä', 'Ö', 'Ü'], km: ['ក'], vi: ['đ'], hi: ['क'], zh: ['中'] };
   for (const [lang, keys] of Object.entries(layouts)) {
     assert.equal(ui.detectKeyboardLang(keys.values()), lang);
     assert.equal(ui.detectLang(null, ['en-US', 'de-DE'], keys), lang);
@@ -1517,7 +1659,163 @@ test('active chat layouts follow members, contact metadata and message updates a
 
 test('new translations preserve protocol, cryptography and system command names', () => {
   const terms = ['I2P', 'i2pd', 'X3DH', 'Double Ratchet', 'Argon2id', 'SQLCipher', 'OPFS', 'WebAssembly', 'WSS', 'WebRTC', 'Ed25519', 'X25519', 'TOTP', 'NTCP2', 'PRF', 'XChaCha20-Poly1305', 'SHA-256', 'systemd --user', 'enable-linger', 'launchd'];
-  for (const lang of ['uk', 'km', 'vi', 'hi', 'zh']) for (const [key, english] of Object.entries(translations.en)) {
+  for (const lang of ['uk', 'km', 'vi', 'hi', 'zh', 'es']) for (const [key, english] of Object.entries(translations.en)) {
     for (const term of terms) if (english.includes(term)) assert.ok(translations[lang][key].includes(term), `${lang}: ${key} retains ${term}`);
   }
+});
+
+test('poll closure binds accepted votes to their authenticated actor, choice and revision', () => {
+  const author = 'a'.repeat(64), bob = 'b'.repeat(64), eve = 'e'.repeat(64);
+  const poll = { kind: 'poll', title: 'Dinner', items: ['Rice', 'Soup'] };
+  const event = (actor, op, seq) => ({ sender_sign_pk: actor, outgoing: false, body: ui.changeBody(op, seq) });
+  const bobFirst = event(bob, { kind: 'vote', item: 0 }, 1);
+  const bobLast = event(bob, { kind: 'vote', item: 1 }, 2);
+  const stamp = ui.voteStamp(bob, ui.readChange(bobLast.body));
+  const closed = event(author, { kind: 'close', votes: [stamp] }, 1);
+  const maliciousClose = event(eve, { kind: 'close', votes: [] }, 1);
+  const copied = { ...bobLast, sender_sign_pk: eve };
+  const forgedChoice = { ...bobLast, body: bobLast.body.replace('"item":1', '"item":0') };
+  const rows = [bobFirst, bobLast, bobLast, maliciousClose, closed, copied, forgedChoice];
+  for (const events of [rows, rows.toReversed()]) {
+    const state = ui.interactions(poll, events, author, author, '');
+    assert.equal(state.closed, true);
+    assert.deepEqual([...state.votes].map(([actor, vote]) => [actor, vote.item]), [[bob, 1]]);
+  }
+  assert.equal(ui.interactions(poll, [bobFirst, maliciousClose], author, author, '').closed, false);
+});
+
+test('duplicate reactions and shared checklist updates converge across delivery order', () => {
+  const me = 'a'.repeat(64), peer = 'b'.repeat(64);
+  const card = { kind: 'checklist', title: 'Trip', items: ['Book'] };
+  const event = (actor, op, seq) => ({ sender_sign_pk: actor, outgoing: false, body: ui.changeBody(op, seq) });
+  const first = event(me, { kind: 'reaction', emoji: '👍', enabled: true }, 1);
+  const last = event(me, { kind: 'reaction', emoji: '👍', enabled: false }, 2);
+  const rows = [first, last, first, event(peer, { kind: 'reaction', emoji: '👍', enabled: true }, 1),
+    event(me, { kind: 'check', item: 0, enabled: true }, 3), event(peer, { kind: 'check', item: 0, enabled: false }, 4)];
+  for (const events of [rows, rows.toReversed()]) {
+    const state = ui.interactions(card, events, me, me, '');
+    assert.deepEqual([...state.reactions.get('👍')].filter(([, op]) => op.enabled).map(([actor]) => actor), [peer]);
+    assert.equal(state.checks.get(0).enabled, false);
+  }
+  assert.equal(ui.interactions(card, [{ ...first, expires_at: Date.now() - 1 }], me, me, '').reactions.size, 0);
+  assert.equal(ui.previewText(ui.cardBody({ kind: 'spoiler', text: 'Secret' })), t('rich.spoiler'));
+  assert.equal(ui.readCard(ui.cardBody({ kind: 'mention', person: 'Bob', text: 'Hello' })), null);
+});
+
+test('a spoiler hides text and image metadata until revealed and conceals both again', async () => {
+  setLang('en');
+  const store = chatStore(), root = store.messages.get().get('contact:1')[0];
+  store.messages.set(new Map([['contact:1', [{ ...root, body: ui.cardBody({ kind: 'spoiler', text: 'Confidential picture' }) }]]]));
+  const previous = Api.messageFiles, queried = [];
+  Api.messageFiles = async ids => {
+    queried.push(...ids);
+    return { 7: { attachments: [{ id: 37, message_id: 7, name: 'private-photo.png', size: 12 }], progress: [] } };
+  };
+  const app = new App(store); document.body.append(app.el);
+  try {
+    const row = () => app.el.querySelector('.msg[data-mid="7"]');
+    const button = key => [...row().querySelectorAll('button')].find(b => b.textContent === t(key));
+    await tick();
+    assert.doesNotMatch(row().textContent, /Confidential picture|private-photo/);
+    assert.deepEqual(queried, []);
+    button('rich.reveal').click(); await tick();
+    assert.match(row().textContent, /Confidential picture/);
+    assert.match(row().textContent, /private-photo/);
+    assert.deepEqual(queried, [7]);
+    button('rich.hide_spoiler').click();
+    assert.doesNotMatch(row().textContent, /Confidential picture|private-photo/);
+    const [current] = store.messages.get().get('contact:1');
+    store.messages.set(new Map([['contact:1', [{ ...current, expires_at: Date.now() + 40 }]]]));
+    button('rich.reveal').click();
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(row(), null);
+  } finally { app.destroy(); Api.messageFiles = previous; }
+});
+
+test('group notification filter accepts selected identity, own replies and followed threads', async () => {
+  const store = chatStore(), own = 'c'.repeat(64), other = 'd'.repeat(64), notices = [];
+  const originals = { getChatPrefs: Api.getChatPrefs, messageThread: Api.messageThread };
+  store.identity.set({ card: { sign_pk: own } });
+  store.settled = true;
+  store.nativeNotify = (...args) => { notices.push(args); };
+  store.playNotify = () => {};
+  Api.getChatPrefs = async () => ({ mentionsOnly: { team: true }, followedThreads: { 'group:team/12': true } });
+  Api.messageThread = async id => [{ id: id === 14 ? 12 : 15 }];
+  const receive = (id, body, fields) => store.handleEvent({ IncomingMessage: {
+    group_id: 'team', message_id: id, sent_at: Date.now(), sender_sign_pk: other, body, ...fields,
+  } });
+  try {
+    receive(1, ui.cardBody({ kind: 'mention', person: other, text: 'Wrong recipient' }));
+    receive(2, own);
+    receive(3, ui.cardBody({ kind: 'mention', person: own, text: 'Hello' }));
+    receive(4, ui.cardBody({ kind: 'spoiler', text: 'Confidential' }), { reply_to_me: true });
+    receive(14, 'Watched', { reply_to: 13 });
+    receive(18, 'Unwatched', { reply_to: 17 });
+    receive(19, ui.changeBody({ kind: 'reaction', emoji: '👍', enabled: true }, 1), { reply_to: 13 });
+    await tick();
+    assert.deepEqual(notices.map(([, body]) => body).sort(), ['Hello', t('rich.spoiler'), 'Watched'].sort());
+  } finally { Object.assign(Api, originals); }
+});
+
+test('group poll, checklist, and followed thread controls work from the chat screen', async () => {
+  setLang('en');
+  const store = chatStore(), own = 'c'.repeat(64);
+  const target = { kind: 'group', id: 'team' }, key = 'group:team';
+  store.selectedChat.set(target);
+  store.identity.set({ card: { sign_pk: own } });
+  const row = (id, body, extra = {}) => ({ id, body, group_id: 'team', contact_id: null, sent_at: Date.now(), outgoing: true, changes: [], ...extra });
+  const poll = row(20, ui.cardBody({ kind: 'poll', title: 'Lunch?', items: ['Soup', 'Rice'] }));
+  const list = row(21, ui.cardBody({ kind: 'checklist', title: 'Travel', items: ['Seats'] }));
+  const reply = row(22, 'Fresh reply', { reply_to: 20, outgoing: false, read: true });
+  const update = () => store.messages.set(new Map([[key, [poll, list, reply]]]));
+  update();
+  store.sendMessage = async (to, body, paths, ttl, parent, silent) => {
+    assert.deepEqual(to, target); assert.deepEqual(paths, []); assert.equal(silent, true);
+    const source = parent === 20 ? poll : list;
+    source.changes.push({ outgoing: true, body, sender_sign_pk: own, sent_at: Date.now() });
+    update();
+  };
+  store.refreshInteractionParent = async () => {};
+  const original = { messageThread: Api.messageThread, getChatPrefs: Api.getChatPrefs, updateChatPrefs: Api.updateChatPrefs };
+  const prefs = { followedThreads: { 'group:team/20': true }, threadRead: { 'group:team/20': 20 } };
+  Api.messageThread = async (_id, after = 0, limit = 100) => [poll, reply].filter(x => x.id > after).slice(0, limit);
+  Api.getChatPrefs = async () => prefs;
+  Api.updateChatPrefs = async patch => Object.assign(prefs, patch);
+  const app = new App(store); document.body.append(app.el);
+  const control = (scope, pattern) => [...scope.querySelectorAll('button')].find(b => pattern.test(b.textContent));
+  const message = id => app.el.querySelector('.msg[data-mid="' + id + '"]');
+  try {
+    control(message(20), /Rice/).click(); await tick();
+    assert.equal(control(message(20), /Rice/).getAttribute('aria-pressed'), 'true');
+    control(message(20), /Soup/).click(); await tick();
+    assert.match(control(message(20), /Rice/).textContent, /0$/);
+    assert.match(control(message(20), /Soup/).textContent, /1$/);
+    [...message(20).querySelectorAll('button')].find(b => b.textContent === t('rich.close_poll')).click(); await tick();
+    assert.equal(control(message(20), /Soup/).disabled, true);
+    control(message(21), /Seats/).click(); await tick();
+    assert.equal(control(message(21), /Seats/).getAttribute('aria-pressed'), 'true');
+    const react = async () => {
+      message(21).dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true }));
+      [...document.querySelectorAll('.ctx-menu-item')].find(b => b.textContent === t('rich.reactions')).click();
+      [...document.querySelectorAll('.ctx-menu-item')].find(b => b.textContent.includes('👍')).click();
+      await tick();
+    };
+    await react();
+    control(message(21), /👍 1/).click();
+    assert.match(document.querySelector('.modal').textContent, new RegExp(t('chat.you')));
+    app.closeModals();
+    await react();
+    assert.equal(control(message(21), /👍 1/), undefined);
+    const before = app.el.querySelector('.msg[data-mid="20"]').parentElement.scrollTop;
+    app.el.querySelector('[aria-label="' + t('organizer.send_options') + '"]').click();
+    const open = [...document.querySelectorAll('button')].find(b => b.textContent === t('rich.followed_threads'));
+    open.click(); await tick();
+    const followed = control(document.querySelector('.modal'), /Lunch/);
+    assert.match(followed.textContent, new RegExp(t('rich.unread', { count: 1 })));
+    followed.click(); await tick();
+    assert.match(document.querySelector('.modal').textContent, /Fresh reply/);
+    assert.equal(prefs.threadRead['group:team/20'], 22);
+    app.closeModals();
+    assert.equal(message(20).parentElement.scrollTop, before);
+  } finally { app.destroy(); Object.assign(Api, original); }
 });

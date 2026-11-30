@@ -160,8 +160,8 @@ pub(crate) fn play_notify_sound(name: Option<String>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) fn notify_os(title: String, body: String) -> Result<(), String> {
-    notify::notify_os(&title, &body)
+pub(crate) fn notify_os(title: String, body: String, silent: Option<bool>) -> Result<(), String> {
+    notify::notify_os(&title, &body, silent.unwrap_or(false))
 }
 
 #[tauri::command]

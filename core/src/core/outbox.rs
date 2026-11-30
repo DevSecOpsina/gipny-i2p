@@ -36,6 +36,10 @@ impl Core {
 
     async fn maintain_message_expiry(&self) -> Result<()> {
         let now = now_ms();
+        for (contact_id, group) in self.db.enqueue_due_texts(&self.my_card().sign_pk, now)? {
+            self.send_kick.notify_one();
+            let _ = self.events.send(CoreEvent::ScheduledQueued {contact_id, group_id: group.map(|id|to_hex(&id))}).await;
+        }
         for notice in self.db.expire_outgoing_delivery(now)? {
             let _ = self.events.send(CoreEvent::MessageDeliveryExpired(notice)).await;
         }
@@ -415,6 +419,8 @@ impl Core {
         if let Some(rt) = msg.reply_to {
             p.reply_to = self.build_wire_reply(rt)?;
         }
+        p.notify_sound = self.db.get_setting(&format!("sound_{}", msg.id))?
+            .and_then(|value| String::from_utf8(value).ok());
         p.console = self.db.get_setting(&format!("console_{}", msg.id))
             .ok().flatten()
             .and_then(|b| bincode::deserialize::<WireConsole>(&b).ok());

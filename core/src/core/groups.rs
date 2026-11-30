@@ -90,7 +90,7 @@ impl Core {
         if !matches!(msg.direction, Direction::Out) || msg.group_id.as_deref() != Some(group_id) {
             return Err(CoreError::State);
         }
-        self.db.update_message_body(message_id, &new_body)?;
+        if !self.db.try_update_message_body(message_id, &new_body)? { return Err(CoreError::State); }
         let buttons: Option<Vec<Vec<WireButton>>> = self
             .db
             .get_setting(&format!("buttons_{}", message_id))
@@ -377,6 +377,7 @@ impl Core {
         attachments: Vec<PendingAttachment>,
         ttl: impl Into<gipny_libcore::db::MessageLifetime>,
         reply_to: Option<i64>,
+        silent: bool,
     ) -> Result<i64> {
         let sent_at = now_ms();
         let expires_at = ttl.into().expiry(sent_at)?;
@@ -436,7 +437,7 @@ impl Core {
                 expires_at,
                 reply_to,
                 buttons: None,
-                notify_sound: None,
+                notify_sound: silent.then_some(b"silent"),
                 recipients: &recipients,
             },
         )?;
@@ -459,6 +460,7 @@ impl Core {
                 expires_at.map(|end| end - sent_at),
             );
             payload.group = Some(gref.clone());
+            payload.notify_sound = silent.then(|| "silent".into());
             payload.reply_to = wire_reply.clone();
             payload.files = offers.clone();
             if let Err(e) = Self::attempt_group_delivery(

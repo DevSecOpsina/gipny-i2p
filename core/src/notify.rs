@@ -119,7 +119,7 @@ pub fn play_sound(name: Option<String>) -> Result<(), String> {
     }
 }
 
-pub fn notify_os(title: &str, body: &str) -> Result<(), String> {
+pub fn notify_os(title: &str, body: &str, silent: bool) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
         use std::process::{Command, Stdio};
@@ -128,6 +128,7 @@ pub fn notify_os(title: &str, body: &str) -> Result<(), String> {
             return Err("notify-send not found (install libnotify)".into());
         };
         let mut cmd = Command::new(notifier);
+        if silent { cmd.arg("-h").arg("boolean:suppress-sound:true"); }
         cmd.arg("-a").arg("gipny")
             .arg("-c").arg("im.received")
             .arg("--")
@@ -141,7 +142,7 @@ pub fn notify_os(title: &str, body: &str) -> Result<(), String> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (title, body);
+        let _ = (title, body, silent);
         Ok(())
     }
 }

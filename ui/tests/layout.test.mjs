@@ -15,7 +15,7 @@ if (artifacts) await mkdir(artifacts, { recursive: true });
 const results = [];
 const jobs = [];
 for (const theme of ['light', 'dark']) for (const osk of [false, true]) for (const scene of scenes) for (const viewport of sizes) jobs.push({ scene, theme, osk, viewport, lang: 'en' });
-for (const lang of ['ru', 'uk', 'de', 'km', 'vi', 'hi', 'zh']) for (const theme of ['light', 'dark']) for (const osk of [false, true]) for (const scene of ['auth', 'select', 'unlock', 'boot', 'settings']) jobs.push({ scene, theme, osk, viewport: sizes[0], lang });
+for (const lang of ['ru', 'uk', 'de', 'km', 'vi', 'hi', 'zh', 'es']) for (const theme of ['light', 'dark']) for (const osk of [false, true]) for (const scene of ['auth', 'select', 'unlock', 'boot', 'settings']) jobs.push({ scene, theme, osk, viewport: sizes[0], lang });
 function measure() {
   const root = document.documentElement, vw = root.clientWidth;
   const offenders = [];

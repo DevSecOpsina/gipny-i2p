@@ -40,6 +40,7 @@ export function removeContact(state: BrowserState, log: ContactLog, id: number):
   const contact = getContact(state, id);
   log.info('contact_remove', `contact ${contact.id}`);
   const ids = new Set(state.messages.filter(value => value.contact_id === id).map(value => value.id));
+  if (state.contactNotes) delete state.contactNotes[id];
   state.contacts = state.contacts.filter(value => value.id !== id);
   state.messages = state.messages.filter(value => value.contact_id !== id);
   state.delivery_expiry_notices = state.delivery_expiry_notices.filter(notice => notice.contact_id !== id);

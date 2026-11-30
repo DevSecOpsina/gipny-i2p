@@ -6,7 +6,7 @@ use tauri::{AppHandle, State};
 #[cfg(target_os = "android")]
 use crate::android_keystore;
 use crate::dto::VaultStatus;
-use crate::lifecycle::{boot, delete_profile_data, unlock_profile_vault};
+use crate::lifecycle::{boot, BootCredential, delete_profile_data, unlock_profile_vault};
 use crate::{err, profile_dir, AppCtx};
 
 #[tauri::command]
@@ -40,9 +40,13 @@ pub(crate) async fn vault_status(
     ctx: State<'_, AppCtx>,
 ) -> Result<VaultStatus, String> {
     let dir = profile_dir(&ctx, &profile)?;
+    #[cfg(target_os = "android")]
+    if dir.join("quick-pin.bin").is_file() { android_keystore::wait_ready().await?; }
     let active_profile = ctx.profile.lock().await.clone();
     Ok(VaultStatus {
         exists: Vault::exists(&dir),
+        pin_available: dir.join("quick-pin.bin").is_file() && Vault::open(&dir)
+            .is_ok_and(|vault| vault.pin_available(crate::boot_session::id())),
         unlocked: active_profile.as_deref() == Some(profile.as_str())
             && ctx.core.lock().await.is_some(),
     })
@@ -56,12 +60,17 @@ pub(crate) async fn vault_create(
     duress_pass: Option<String>,
     duress_wipe: bool,
     max_attempts: u32,
+    quick_pin: Option<String>,
     ctx: State<'_, AppCtx>,
     app: AppHandle,
 ) -> Result<(), String> {
     let _operation = ctx.begin_profile_operation()?;
     #[cfg(target_os = "android")]
     android_keystore::wait_ready().await?;
+    if quick_pin.as_ref().is_some_and(|pin| !gipny_libcore::security::valid_quick_pin(pin)) {
+        return Err("PIN must contain 6 to 12 digits".into());
+    }
+    let quick_pin = quick_pin.map(zeroize::Zeroizing::new);
     let display = display_name.trim();
     if display.is_empty() {
         return Err("display name required".into());
@@ -84,7 +93,7 @@ pub(crate) async fn vault_create(
                 return Err("profile already exists".into());
             }
         }
-        boot(&ctx, app, vault, &pass, &profile, &dir).await?;
+        boot(&ctx, app, vault, BootCredential::Password { pass: &pass, enroll_pin: quick_pin.as_ref().map(|pin| pin.as_str()) }, &profile, &dir).await?;
         let core = ctx.core.lock().await.clone().ok_or("boot failed")?;
         core.db()
             .set_setting("display_name", display.as_bytes())
@@ -99,7 +108,7 @@ pub(crate) async fn vault_create(
     let vault = Arc::new(
         Vault::create(&dir, &pass, duress_pass.as_deref(), mode, max_attempts).map_err(err)?,
     );
-    boot(&ctx, app, vault, &pass, &profile, &dir).await?;
+    boot(&ctx, app, vault, BootCredential::Password { pass: &pass, enroll_pin: quick_pin.as_ref().map(|pin| pin.as_str()) }, &profile, &dir).await?;
     let core = ctx.core.lock().await.clone().ok_or("boot failed")?;
     core.db()
         .set_setting("display_name", display.as_bytes())
@@ -111,6 +120,7 @@ pub(crate) async fn vault_create(
 pub(crate) async fn vault_unlock(
     profile: String,
     pass: String,
+    quick_pin: Option<bool>,
     ctx: State<'_, AppCtx>,
     app: AppHandle,
 ) -> Result<Option<String>, String> {
@@ -127,5 +137,7 @@ pub(crate) async fn vault_unlock(
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
     }
     let vault = Arc::new(Vault::open(&dir).map_err(err)?);
-    boot(&ctx, app, vault, &pass, &profile, &dir).await
+    let credential = if quick_pin == Some(true) { BootCredential::Pin(&pass) }
+        else { BootCredential::Password { pass: &pass, enroll_pin: None } };
+    boot(&ctx, app, vault, credential, &profile, &dir).await
 }

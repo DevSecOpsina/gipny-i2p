@@ -141,6 +141,7 @@ test('a failed profile creation stays readable in the rebuilt form, not only in 
     const form = app.current;
     form.displayI.value = 'Alice';
     form.passI.value = form.confirmI.value = 'correct horse battery';
+    form.pinI.value = form.pinConfirm.value = '804063';
     await form.create();
     assert.equal(store.view.get(), 'auth-create');
     assert.notEqual(app.current, form, 'the form is built anew on the way back from the boot screen');
@@ -370,12 +371,19 @@ test('registration progresses from one name to password confirmation to truthful
     assert.equal(auth.step, 3);
     assert.equal(calls.length, 0, 'Next never creates a profile');
     assert.equal(auth.nextBtn.textContent, t('auth.create_btn'));
-    assert.equal(visibleSteps()[0].querySelector('input'), null, 'browser does not offer fake duress or wipe controls');
+    assert.equal(visibleSteps()[0].querySelector('#create-duress'), null, 'browser does not offer native duress');
+    await auth.advance();
+    assert.equal(auth.err.textContent, t('auth.pin_hint'));
+    assert.equal(calls.length, 0);
+    auth.pinI.value = '804063';
+    await auth.advance();
+    assert.equal(auth.err.textContent, t('auth.pin_mismatch'));
+    auth.pinConfirm.value = '804063';
     assert.equal(auth.el.querySelector('.auth-duress-explanation').textContent, t('auth.duress_unavailable_browser'));
     // Even an injected unsupported draft must not reach the browser backend.
     auth.duressI.value = 'unsupported secret'; auth.attemptsI.value = '10'; auth.wipeC.checked = true;
     await auth.advance();
-    assert.deepEqual(calls, [['alice', 'password with spaces ', 'Alice', null, false, 0]]);
+    assert.deepEqual(calls, [['alice', 'password with spaces ', 'Alice', null, false, 0, { quickPin: '804063' }]]);
   } finally { auth.destroy(); store.endBoot(); Api.vaultCreate = original; }
 });
 
@@ -389,14 +397,15 @@ test('registration draft restores the active step in memory and clears the destr
     await first.advance();
     first.passI.value = first.confirmI.value = 'memory-only password';
     await first.advance();
+    first.pinI.value = first.pinConfirm.value = '804063';
     first.advanced.open = true;
     const draft = first.captureDraft();
     first.destroy();
-    assert.equal(first.passI.value, ''); assert.equal(first.confirmI.value, ''); assert.equal(first.duressI.value, '');
+    assert.equal(first.passI.value, ''); assert.equal(first.confirmI.value, ''); assert.equal(first.duressI.value, ''); assert.equal(first.pinI.value, '');
     ui.setLang('ru');
     second = new ui.AuthCreate(store); document.body.append(second.el);
     second.restoreDraft(draft);
-    assert.equal(second.step, 3);
+    assert.equal(second.step, 3); assert.equal(second.pinI.value, '804063');
     assert.equal(second.passI.value, 'memory-only password');
     assert.equal(second.confirmI.value, 'memory-only password');
     assert.equal(second.advanced.open, true);
@@ -436,12 +445,13 @@ test('native registration keeps duress optional and preserves exact passwords, w
     auth.passI.value = auth.confirmI.value = 'primary password';
     await auth.advance();
     assert.equal(auth.step, 3);
-    assert.equal(auth.el.querySelector('[data-step="3"] input[type=password]'), auth.duressI);
+    assert.equal(auth.el.querySelector('[data-step="3"] #create-duress'), auth.duressI);
     assert.equal(auth.duressI.required, false);
     assert.equal(auth.el.querySelector('.auth-duress-explanation').textContent, t('auth.duress_setup_hint'));
     assert.equal(auth.advanced.open, false, 'advanced options start collapsed');
     assert.equal(auth.attemptsI.value, '10');
     assert.equal(auth.wipeC.checked, true);
+    auth.pinI.value = auth.pinConfirm.value = '804063';
     auth.duressI.value = auth.passI.value;
     await auth.advance();
     assert.equal(calls.length, 0);
@@ -454,16 +464,16 @@ test('native registration keeps duress optional and preserves exact passwords, w
     assert.equal(auth.err.textContent, t('auth.invalid_max_attempts'));
     auth.attemptsI.value = '0'; auth.wipeC.checked = false;
     await auth.advance();
-    assert.deepEqual(calls, [['alice', 'primary password', 'Alice', 'primary password ', false, 0]]);
+    assert.deepEqual(calls, [['alice', 'primary password', 'Alice', 'primary password ', false, 0, { quickPin: '804063' }]]);
     auth.destroy();
     store.view.set('auth-create');
     optional = new ui.AuthCreate(store); document.body.append(optional.el);
-    optional.displayI.value = 'Bob';
+    optional.displayI.value = 'Bob'; optional.pinI.value = optional.pinConfirm.value = '804063';
     await optional.advance();
     optional.passI.value = optional.confirmI.value = 'another password';
     await optional.advance();
     await optional.advance();
-    assert.deepEqual(calls[1], ['bob', 'another password', 'Bob', null, true, 10], 'blank duress is optional and existing native defaults remain intact');
+    assert.deepEqual(calls[1], ['bob', 'another password', 'Bob', null, true, 10, { quickPin: '804063' }], 'blank duress is optional and existing native defaults remain intact');
   } finally {
     auth.destroy(); optional?.destroy(); store.endBoot(); Api.vaultCreate = original; ui.configureBrowserBackend(quietCore);
   }

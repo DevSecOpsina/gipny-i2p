@@ -17,6 +17,8 @@ pub enum CoreEvent {
         /// Set when the message is console-framed (a command, output, or an
         /// agent-mode marker), so the UI can skip the usual notification.
         console_kind: Option<u8>,
+        reply_to_me: bool,
+        reply_to: Option<i64>,
     },
     MessageEdited {
         message_id: i64,
@@ -47,6 +49,7 @@ pub enum CoreEvent {
         group_id: Option<String>,
         message_id: i64,
     },
+    ScheduledQueued { contact_id: Option<i64>, group_id: Option<String> },
     MessageSent {
         message_id: i64,
     },

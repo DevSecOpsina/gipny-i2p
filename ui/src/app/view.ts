@@ -1,6 +1,6 @@
 import { t as tr } from '../features/localization/i18n';
 import type { Signal } from './state';
-import { avatarIndex, paintAvatar } from '../features/identity/avatars';
+import { paintPersonAvatar } from '../features/identity/avatars';
 import { isTextLikeType, oskActive } from '../features/keyboard/osk-mode';
 
 export type Child = Node | string | number | null | undefined | false | Child[];
@@ -57,7 +57,7 @@ export function appendAll(parent: Node, children: Child[]): void {
 export function avatar(name: string, seed: string, extra = '', picture = true): HTMLElement {
   if (picture) {
     const pic = h('span', { class: 'avatar' + (extra ? ' ' + extra : ''), role: 'img', 'aria-label': name });
-    paintAvatar(pic, avatarIndex(seed));
+    paintPersonAvatar(pic, seed);
     return pic;
   }
   const words = name.trim().split(/[\s._@-]+/).filter(Boolean);

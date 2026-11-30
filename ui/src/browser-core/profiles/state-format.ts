@@ -6,6 +6,25 @@ const unsupported = (): never => {
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const address = (value: unknown): boolean => record(value) && typeof value.i2p_address === 'string' && value.i2p_address.length > 0;
 
+function personalItem(item: unknown): boolean {
+  if (!record(item) || !Number.isSafeInteger(item.id) || Number(item.id) <= 0 || !Number.isSafeInteger(item.createdAt) || typeof item.body !== 'string'
+    || item.body.length > 128 * 1024 || !['note','file','reminder','bookmark','scheduled'].includes(String(item.kind))) return false;
+  const reference = item.kind === 'reminder' || item.kind === 'bookmark';
+  const timed = item.kind === 'reminder' || item.kind === 'scheduled';
+  if (reference !== (Number.isSafeInteger(item.messageId) && Number(item.messageId) > 0)) return false;
+  if (timed !== (Number.isSafeInteger(item.dueAt) && Number(item.dueAt) > 0 && Number(item.dueAt) <= 8640000000000000)) return false;
+  const contact = Number.isSafeInteger(item.contactId) && Number(item.contactId) > 0;
+  const group = typeof item.groupId === 'string' && /^[a-f0-9]{64}$/.test(item.groupId);
+  if ((reference || item.kind === 'scheduled') && (contact === group)) return false;
+  if (item.kind === 'scheduled' && (!Number.isSafeInteger(item.ttlSecs) || Number(item.ttlSecs) < 0 || Number(item.ttlSecs) > 90 * 86400)) return false;
+  if (item.kind !== 'file') return item.storage === undefined;
+  const file = item.storage;
+  return typeof item.fileName === 'string' && item.fileName.length > 0 && item.fileName.length <= 1024 && record(file)
+    && typeof file.id === 'string' && /^[0-9a-f]{64}$/.test(file.id) && typeof file.key === 'string' && /^[0-9a-f]{144}$/.test(file.key)
+    && Number.isSafeInteger(file.size) && Number(file.size) >= 0 && Number(file.size) <= 32 * 1024 * 1024
+    && Number.isSafeInteger(file.chunk_size) && Number(file.chunk_size) > 0 && Number(file.chunk_size) <= 1024 * 1024;
+}
+
 /** Metadata has its own version, separate from the encrypted vault container.
  * Reject before the backend owns the engine or collects/writes any files. No
  * aliasing or migration of previous profile snapshots is performed. */
@@ -17,6 +36,7 @@ export function loadState(json: string): BrowserState {
   for (const key of ['contacts', 'messages', 'outbox', 'seen', 'groups', 'attachments', 'tombstones', 'transfers', 'closedFiles', 'earlyParts', 'muted', 'pinnedMessages']) {
     if (!Array.isArray(value[key])) return unsupported();
   }
+  if (value.personalItems !== undefined && (!Array.isArray(value.personalItems) || !value.personalItems.every(personalItem))) return unsupported();
   const delivery = value.view_once_tracking;
   if (delivery !== undefined && (!record(delivery) || !Array.isArray(delivery.deliveries) || delivery.deliveries.length > 2048
       || !delivery.deliveries.every(row => record(row) && typeof row.id === 'string' && /^[a-f0-9]{32}$/.test(row.id)
@@ -24,6 +44,9 @@ export function loadState(json: string): BrowserState {
       || !record(delivery.receipts) || Object.keys(delivery.receipts).length > 2048 || !Object.entries(delivery.receipts).every(([id, row]) =>
         /^[a-f0-9]{32}$/.test(id) && record(row) && typeof row.peer === 'string' && /^[a-f0-9]{64}$/.test(row.peer)
         && Number.isSafeInteger(row.deadline) && Number.isSafeInteger(row.next)))) return unsupported();
+  if (value.contactNotes !== undefined && (!record(value.contactNotes) ||
+      !Object.entries(value.contactNotes).every(([id, note]) => /^[1-9][0-9]*$/.test(id)
+        && typeof note === 'string' && new TextEncoder().encode(note).length <= 16 * 1024))) return unsupported();
   const state = value as unknown as BrowserState;
   state.delivery_expiry_notices ??= [];
   if (!Array.isArray(state.delivery_expiry_notices)) return unsupported();

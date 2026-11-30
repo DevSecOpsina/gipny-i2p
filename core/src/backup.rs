@@ -4,6 +4,9 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
+// Optional local metadata inside the already password-sealed archive.
+const CONTACT_NOTES_KEY: &str = "backup_contact_notes_v1";
+
 #[derive(serde::Serialize, serde::Deserialize)]
 /// Version 2 carried attachments sealed whole; version 3 also says how each
 /// was sealed (`chunk_size`, files sent in parts). bincode is positional, so
@@ -189,6 +192,11 @@ pub(crate) fn export_raw_backup_data(db: &Db, profile: &Path) -> Result<Vec<u8>,
         Db::DELIVERY_BACKUP_KEY.into(),
         db.export_delivery_state().map_err(err)?,
     ));
+    settings.retain(|(key, _)| key != CONTACT_NOTES_KEY);
+    let notes = db.contact_notes_for_backup().map_err(err)?;
+    if !notes.is_empty() {
+        settings.push((CONTACT_NOTES_KEY.into(), serde_json::to_vec(&notes).map_err(err)?));
+    }
     let contacts = db
         .list_contacts()
         .map_err(err)?
@@ -459,6 +467,19 @@ fn restore_contents(
     dir: &Path,
     mut backup: BackupV2<BackupAttachmentV3>,
 ) -> Result<(), String> {
+    let mut notes = std::collections::HashMap::<Vec<u8>, String>::new();
+    if let Some(pos) = backup.settings.iter().position(|(key, _)| key == CONTACT_NOTES_KEY) {
+        let (_, bytes) = backup.settings.remove(pos);
+        if backup.settings.iter().any(|(key, _)| key == CONTACT_NOTES_KEY) {
+            return Err("duplicate contact notes in backup".into());
+        }
+        let entries: Vec<(Vec<u8>, String)> = serde_json::from_slice(&bytes).map_err(err)?;
+        for (key, note) in entries {
+            if key.len() != 32 || note.len() > 16 * 1024 || notes.insert(key, note).is_some() {
+                return Err("invalid contact notes in backup".into());
+            }
+        }
+    }
     db.bulk_set_settings(&backup.settings).map_err(err)?;
     let identity_sign = backup
         .settings
@@ -476,7 +497,15 @@ fn restore_contents(
             2 => gipny_libcore::db::TrustLevel::Blocked,
             _ => gipny_libcore::db::TrustLevel::Unverified,
         };
+        if let Some(note) = notes.remove(&c.dh_pk) {
+            if !db.save_contact_note(cid, &c.sign_pk, "", &note).map_err(err)? {
+                return Err("contact note restore conflict".into());
+            }
+        }
         contact_updates.push((cid, c.name.clone(), trust, c.is_bot));
+    }
+    if !notes.is_empty() {
+        return Err("contact note without a contact".into());
     }
     db.bulk_update_contacts(&contact_updates).map_err(err)?;
     if let Some(contact_map) = db.dm_backup_contact_map().map_err(err)? {
@@ -702,6 +731,8 @@ mod tests {
     fn late_database_error_rolls_back_files_and_allows_retry() {
         let temp = tempfile::tempdir().unwrap();
         let (db, source_path) = source(temp.path(), b"several parts", Some(3));
+        let cid = db.add_contact(&[1; 32], &[2; 32], "", "Alice", None).unwrap();
+        assert!(db.save_contact_note(cid, &[1; 32], "", "local note").unwrap());
         let raw = export_raw_backup_data(&db, temp.path()).unwrap();
         let destination = temp.path().join("profiles/alice");
         let mut broken = decode_backup(&raw).unwrap();
@@ -731,6 +762,9 @@ mod tests {
         })
         .unwrap();
         let restored = Db::open_plain(&destination.join("data.db")).unwrap();
+        let contact = restored.list_contacts().unwrap().pop().unwrap();
+        assert_eq!(restored.contact_note(contact.id, &[1; 32]).unwrap(), "local note");
+        assert!(restored.get_setting(CONTACT_NOTES_KEY).unwrap().is_none());
         let attachment = restored.get_attachment(1).unwrap().unwrap();
         let path = destination.join("attachments").join(attachment.path);
         assert_eq!(fs::read(&path).unwrap(), fs::read(source_path).unwrap());

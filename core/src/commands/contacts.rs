@@ -54,6 +54,32 @@ pub(crate) async fn get_contact(
 }
 
 #[tauri::command]
+pub(crate) async fn get_contact_note(
+    id: i64,
+    sign_pk: String,
+    ctx: State<'_, AppCtx>,
+) -> Result<String, String> {
+    let sign = parse_hex32(&sign_pk)?;
+    core_of(&ctx).await?.db().contact_note(id, &sign).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn save_contact_note(
+    id: i64,
+    sign_pk: String,
+    expected: String,
+    note: String,
+    ctx: State<'_, AppCtx>,
+) -> Result<bool, String> {
+    let sign = parse_hex32(&sign_pk)?;
+    core_of(&ctx)
+        .await?
+        .db()
+        .save_contact_note(id, &sign, &expected, &note)
+        .map_err(err)
+}
+
+#[tauri::command]
 pub(crate) async fn update_contact(
     id: i64,
     name: String,

@@ -10,6 +10,7 @@ impl Core {
         attachments: Vec<PendingAttachment>,
         ttl: impl Into<gipny_libcore::db::MessageLifetime>,
         reply_to: Option<i64>,
+        silent: bool,
     ) -> Result<i64> {
         let sent_at = now_ms();
         let expires_at = ttl.into().expiry(sent_at)?;
@@ -23,7 +24,7 @@ impl Core {
                 expires_at,
                 reply_to,
                 buttons: None,
-                notify_sound: None,
+                notify_sound: silent.then_some(b"silent"),
                 console: None,
             },
         )?;
@@ -123,7 +124,7 @@ impl Core {
         if !matches!(msg.direction, Direction::Out) || msg.contact_id != Some(contact_id) {
             return Err(CoreError::State);
         }
-        self.db.update_message_body(message_id, &new_body)?;
+        if !self.db.try_update_message_body(message_id, &new_body)? { return Err(CoreError::State); }
         let buttons: Option<Vec<Vec<WireButton>>> = self
             .db
             .get_setting(&format!("buttons_{}", message_id))

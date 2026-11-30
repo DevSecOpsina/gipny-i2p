@@ -27,8 +27,12 @@ declare module '*gipny_browser_router.js' {
     seal_attachment_part(id: string, key: Uint8Array, index: number, data: Uint8Array): Uint8Array;
     open_attachment_part(id: string, key: Uint8Array, index: number, data: Uint8Array): Uint8Array;
     static create(profile: string, pass: string): BrowserEngine;
+    quick_tickets(): string;
+    enroll_pin(pin: string): void;
+    verify_pin(pin: string, ticket: Uint8Array): void;
+    static open_pin(profile: string, pin: string, ticket: Uint8Array, a: Uint8Array, b: Uint8Array): BrowserEngine;
     static open_password(profile: string, pass: string, a: Uint8Array, b: Uint8Array): BrowserEngine;
-    static open_passkey(profile: string, id: Uint8Array, prf: Uint8Array, a: Uint8Array, b: Uint8Array): BrowserEngine;
+    static open_passkey(profile: string, id: Uint8Array, prf: Uint8Array, ticket: Uint8Array, a: Uint8Array, b: Uint8Array): BrowserEngine;
     static passkey_entries(a: Uint8Array, b: Uint8Array): string;
     take_metadata(): string;
     public_info(): string;

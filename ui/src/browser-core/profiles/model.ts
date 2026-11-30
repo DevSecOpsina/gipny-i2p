@@ -39,7 +39,7 @@ export type WirePayload = {
   files: WireFileOffer[]; file_chunk: WireFileChunk | null; file_ack: WireFileAck | null; file_cancel: number[] | null;
   dm: { kind: number; reference: { author: number[]; origin: number; sent_at: number } } | null;
 };
-export type StoredMessage = Message & { origin: number; author: string; deletion?: {
+export type StoredMessage = Message & { richActivity?: boolean; pendingReply?: { author: string; origin: number }; origin: number; author: string; deletion?: {
   local_at: number | null; remote_at: number | null; local_seen: boolean; remote_seen: boolean; ack_pending: boolean;
 };
   /** Reports (kinds 5/6/7) still to send to the contact about this message. */
@@ -69,14 +69,16 @@ export type Outbox = {
 };
 export type SeenEnvelope = { hash: string; peer: string; ack: WirePayload | null; group?: string; file?: { id: string; index: number; sent_at: number } };
 export type BrowserState = {
-  version: 2; nextId: number; displayName: string; contacts: Contact[];
+  version: 2; nextId: number; displayName: string; contacts: (Contact & { manualUnread?: boolean })[];
+  personalItems?: import('../messaging/organizer').PersonalRecord[];
+  contactNotes?: Record<number, string>;
   messages: StoredMessage[]; attachments: StoredAttachment[];
   /** Undelivered notices survive ordinary history pruning and profile closure. */
   delivery_expiry_notices: DeliveryExpiryNotice[];
   /** Replay markers only. Envelopes and opening keys never enter a profile. */
   view_once_tracking?: import('../messaging/view-once-delivery').ViewOnceTracking;
   view_once_seen?: Record<string, import('../messaging/view-once').ReplayMarker>;
-  groups: (Group & { members: GroupMember[] })[];
+  groups: (Group & { members: GroupMember[]; manualUnread?: boolean })[];
   /** `seen`: recent envelopes only (duplicate deliveries get their receipt
    * again). `initials`: recent X3DH hashes per peer, checked before decrypt. */
   outbox: Outbox[]; seen: SeenEnvelope[]; initials: Record<string, string[]>; tombstones: string[];
@@ -429,6 +431,7 @@ export function redactMessage(state: BrowserState, row: StoredMessage, local: bo
   // `at` is the peer's clock for a remote deletion: the notice shows it, but
   // the row's own deletion time stays local, as in the native database.
   row.deleted_at ??= local ? at : Date.now(); row.read = true;
+  delete row.pendingReply;
   row.body = ''; row.buttons = null; row.console = null; row.reply_to = null; row.expires_at = null;
   // What the contact reported doing with it goes with it, and so do our own
   // reports about it that have not been encrypted yet.
@@ -526,7 +529,7 @@ export function expireHistory(state: BrowserState, now = Date.now()): boolean {
     if (row.deleted_at != null || row.expires_at === null || row.expires_at > now) continue;
     expired.add(row.id);
     if (row.group_id === null) redactMessage(state, row, true, now);
-    else { row.body = ''; row.buttons = null; row.console = null; row.reply_to = null; row.deleted_at = now; row.read = true; }
+    else { delete row.pendingReply; row.body = ''; row.buttons = null; row.console = null; row.reply_to = null; row.deleted_at = now; row.read = true; }
   }
   if (!expired.size) return false;
   state.attachments = state.attachments.filter(file => !expired.has(file.message_id));

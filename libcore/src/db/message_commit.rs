@@ -60,6 +60,44 @@ pub struct IncomingCommit {
 }
 
 impl Db {
+    pub(super) fn rich_activity(body: &str) -> bool {
+        let Some(json) = body.strip_prefix("GIPNY/1! ") else { return false };
+        if json.len() > 128 * 1024 { return false; }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else { return false };
+        let hex = |v: &str, len| v.len() == len && v.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        if !value["seq"].as_u64().is_some_and(|seq| (1..9_007_199_254_740_991).contains(&seq))
+            || !value["nonce"].as_str().is_some_and(|v| hex(v, 32)) {
+            return false;
+        }
+        let item = value["item"].as_u64().is_some_and(|n| n < 24);
+        match value["kind"].as_str() {
+            Some("reaction") => matches!(value["emoji"].as_str(), Some("👍" | "❤️" | "😂" | "🎉" | "😮" | "😢"))
+                && value["enabled"].is_boolean(),
+            Some("check") => item && value["enabled"].is_boolean(),
+            Some("vote") => item,
+            Some("close") => value["votes"].as_array().is_some_and(|votes| votes.len() <= 2048 && votes.iter().all(|v| {
+                let Some(stamp) = v.as_str() else { return false };
+                let mut parts = stamp.split('/');
+                parts.next().is_some_and(|p| hex(p, 64)) && parts.next().is_some_and(|p| hex(p, 32))
+                    && parts.next().is_some_and(|p| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+                    && parts.next().is_some_and(|p| (1..=16).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+                    && parts.next().is_none()
+            })),
+            _ => false,
+        }
+    }
+
+    pub(super) fn require_reply_target(
+        tx: &Transaction<'_>, reply: Option<i64>, contact: Option<i64>, group: Option<&[u8]>,
+    ) -> Result<()> {
+        let Some(id) = reply else { return Ok(()); };
+        let valid: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1
+            AND contact_id IS ?2 AND group_id IS ?3 AND deleted_at IS NULL
+            AND (expires_at IS NULL OR expires_at>?4) AND rich_activity=0)",
+            params![id,contact,group,now_ms()], |row| row.get(0))?;
+        if valid { Ok(()) } else { Err(DbError::State) }
+    }
+
     pub fn commit_outgoing_dm(
         &self,
         message: &NewOutgoingDm<'_>,
@@ -75,6 +113,7 @@ impl Db {
             }
         }
         self.with_tx(|tx| {
+            Self::require_reply_target(tx, message.reply_to, Some(message.contact_id), None)?;
             let allowed: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM contacts
                 WHERE id=?1 AND trust!=2 AND request_state!=1)",
@@ -85,14 +124,15 @@ impl Db {
                 return Err(DbError::State);
             }
             tx.execute(
-                "INSERT INTO messages(contact_id,direction,body,sent_at,expires_at,reply_to)
-                VALUES(?1,1,?2,?3,?4,?5)",
+                "INSERT INTO messages(contact_id,direction,body,sent_at,expires_at,reply_to,rich_activity)
+                VALUES(?1,1,?2,?3,?4,?5,?6)",
                 params![
                     message.contact_id,
                     message.body,
                     message.sent_at,
                     message.expires_at,
-                    message.reply_to
+                    message.reply_to,
+                    message.reply_to.is_some() && Self::rich_activity(message.body)
                 ],
             )?;
             let id = tx.last_insert_rowid();
@@ -223,6 +263,21 @@ impl Db {
                 VALUES(?1,?2,?3,0,?4,?5,?6,?7,?8)", params![group.is_none().then_some(contact_id),group,sender,
                 payload.body,payload.sent_at,expires_at,origin,reply])?;
             let id = tx.last_insert_rowid();
+            if payload.reply_to.is_some() && Self::rich_activity(&payload.body) {
+                tx.execute("UPDATE messages SET rich_activity=1,read=1 WHERE id=?1", params![id])?;
+            }
+            if let Some(reference) = payload.reply_to.as_ref().filter(|_| reply.is_none()) {
+                tx.execute("INSERT INTO pending_replies(message_id,author,origin) VALUES(?1,?2,?3)",
+                    params![id, reference.sender_sign_pk, reference.origin_msg_id as i64])?;
+            }
+            if origin > 0 {
+                tx.execute("UPDATE messages SET reply_to=?1 WHERE id IN
+                    (SELECT message_id FROM pending_replies WHERE author=?2 AND origin=?3)
+                    AND id!=?1 AND group_id IS ?4 AND contact_id IS ?5",
+                    params![id,sender,origin,group,group.is_none().then_some(contact_id)])?;
+                tx.execute("DELETE FROM pending_replies WHERE author=?1 AND origin=?2 AND
+                    message_id IN (SELECT id FROM messages WHERE reply_to=?3)",params![sender,origin,id])?;
+            }
             if origin > 0 {
                 Self::queue_stored_receipt(tx, contact_id, id, now_ms())?;
             }
@@ -545,6 +600,53 @@ mod tests {
         payload.origin_msg_id += 1;
         assert!(db.commit_incoming_message(peer, &payload, &[]).is_err());
         assert_eq!(count(&db, "messages"), 1);
+    }
+
+    #[test]
+    fn upgrade_recognizes_supported_activity_and_preserves_ordinary_marked_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("receiver.db");
+        let (db, peer) = database(&path);
+        let vote = r#"GIPNY/1! {"kind":"vote","item":0,"seq":1,"nonce":"00000000000000000000000000000001"}"#;
+        let root = db.insert_message(peer, Direction::In, "original", now_ms(), None, &[]).unwrap();
+        let valid = db.insert_message(peer, Direction::In, vote, now_ms(), None, &[]).unwrap();
+        let literal = db.insert_message(peer, Direction::In, "GIPNY/1! example", now_ms(), None, &[]).unwrap();
+        db.set_reply_to(valid, Some(root)).unwrap();
+        db.set_reply_to(literal, Some(root)).unwrap();
+        drop(db);
+        Connection::open(&path).unwrap().execute_batch("ALTER TABLE messages DROP COLUMN rich_activity").unwrap();
+        let db = Db::open_plain(&path).unwrap();
+        assert_eq!(db.interaction_replies(&[root]).unwrap()[0].id, valid);
+        assert_eq!(db.list_messages(peer, 5, None).unwrap().iter().map(|m| m.id).collect::<Vec<_>>(), [literal, root]);
+    }
+
+    #[test]
+    fn reply_before_parent_converges_and_activity_does_not_consume_history_slots() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, peer) = database(&dir.path().join("receiver.db"));
+        let author = db.get_contact(peer).unwrap().unwrap().identity_sign;
+        let payload = |origin, body: &str, parent: Option<u64>| {
+            let mut p = WirePayload::simple(origin, body.to_owned(), vec![], now_ms(), None);
+            p.reply_to = parent.map(|id| crate::session::WireReply {
+                sender_sign_pk: author.clone(), origin_msg_id: id,
+            });
+            p
+        };
+        let change = payload(10, r#"GIPNY/1! {"kind":"vote","item":0,"seq":1,"nonce":"00000000000000000000000000000001"}"#, Some(20));
+        let child = db.commit_incoming_message(peer, &change, &[]).unwrap().id;
+        assert_eq!(count(&db, "pending_replies"), 1);
+        let root = db.commit_incoming_message(peer, &payload(20, "root", None), &[]).unwrap().id;
+        let reply = db.commit_incoming_message(peer, &payload(30, "reply", Some(20)), &[]).unwrap().id;
+        assert_eq!(count(&db, "pending_replies"), 0);
+        assert!(!db.try_update_message_body(child, "replacement").unwrap());
+        assert!(!db.commit_incoming_message(peer, &change, &[]).unwrap().inserted);
+        assert_eq!(db.interaction_replies(&[root]).unwrap().iter().map(|m|m.id).collect::<Vec<_>>(), [child]);
+        assert_eq!(db.message_thread(reply, 0, 10).unwrap().iter().map(|m|m.id).collect::<Vec<_>>(), [root, reply]);
+        assert_eq!(db.list_messages(peer, 10, None).unwrap().iter().map(|m|m.id).collect::<Vec<_>>(), [reply, root]);
+        assert_eq!(db.message_position_dm(peer, root).unwrap(), Some(1));
+        db.delete_dm_message(root).unwrap();
+        assert!(db.interaction_replies(&[root]).unwrap().is_empty());
+        assert!(db.message_thread(root, 0, 10).unwrap().is_empty());
     }
 
     #[test]

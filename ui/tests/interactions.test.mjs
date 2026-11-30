@@ -53,6 +53,25 @@ try {
     assert.equal(await page.locator('.modal-backdrop').count(), 0, 'modal actions remain usable');
     await page.evaluate(() => document.documentElement.classList.remove('reduced-effects'));
   }
+  await page.goto(`${base}/dev/frame.html?scene=identity&lang=en`);
+  await page.waitForSelector('.avatar-upload input', { state: 'attached' });
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 200; canvas.height = 100;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'blue'; ctx.fillRect(0, 0, 200, 100);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await page.locator('.avatar-upload input').setInputFiles({ name: 'custom.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+  const hasPhoto = () => document.querySelector('.sidebar-me .avatar').style.backgroundImage.startsWith('url("data:image/jpeg;base64,');
+  await page.waitForFunction(hasPhoto);
+  assert.equal(await page.locator('.avatar-choice.selected').count(), 0);
+  await page.locator('.modal-header .icon-btn').click();
+  await page.locator('.sidebar-me').click();
+  assert.ok((await page.locator('.avatar-upload .avatar').evaluate(el => el.style.backgroundImage)).includes('data:image/jpeg;base64,'));
+  await page.locator('.avatar-picker-foot button').click();
+  await page.waitForFunction(() => !document.querySelector('.sidebar-me .avatar').style.backgroundImage);
+  assert.equal(await page.locator('.avatar-choice.selected').count(), 1);
   await page.setViewportSize({ width: 320, height: 740 });
   await page.goto(`${base}/dev/frame.html?scene=list&theme=light&lang=en&demo=1`);
   await page.waitForSelector('[data-preview-ready="list"]');

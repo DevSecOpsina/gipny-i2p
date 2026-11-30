@@ -6,6 +6,7 @@ import { RtcBridge, rtcSettings } from './networking/rtc-transport';
 import { loadNetworkConfiguration } from './networking/config';
 import { StartupTimings } from './networking/startup';
 
+type QuickTickets = { pin: number[] | null; passkeys: [number[], number[]][] };
 type Pending = { resolve(value: unknown): void; reject(error: Error): void; command: string };
 export class BrowserCoreClient implements BrowserBackend {
   private worker: Worker | null = null;
@@ -15,11 +16,21 @@ export class BrowserCoreClient implements BrowserBackend {
   private listeners = new Map<string, Set<(payload: unknown) => void>>();
   private config: Record<string, string> | null = null;
   private unlocked = false;
+  private currentProfile: string | null = null;
+  private tickets = new Map<string, QuickTickets & { tries: number }>();
+
+  private forgetTickets(profile: string): void {
+    const tickets = this.tickets.get(profile);
+    tickets?.pin?.fill(0);
+    tickets?.passkeys.forEach(([, ticket]) => ticket.fill(0));
+    this.tickets.delete(profile);
+  }
   private reconnectAfterOpen = false;
   private rtc: RtcBridge | null = null;
   private rtcConfig: ReturnType<typeof rtcSettings> | null = null;
   private generation = 0;
   private locking = false;
+  private disposed = false;
   private profileOperation: symbol | null = null;
   private configured: Promise<void> | null = null;
   private configAbort: AbortController | null = null;
@@ -58,6 +69,7 @@ export class BrowserCoreClient implements BrowserBackend {
     return configured;
   }
   private ensureWorker(): Promise<unknown> {
+    if (this.disposed) throw new Error('Browser page closed');
     if (this.locking) throw new Error('Profile is locking');
     if (this.init) return this.init;
     // The worker checks its own WASM API and initialization result. Window's
@@ -163,9 +175,27 @@ export class BrowserCoreClient implements BrowserBackend {
       else await this.ensureWorker();
       this.active(generation);
       const backupPath = importing && typeof args?.backupPath === 'string' && args.backupFile == null ? args.backupPath : null;
-      const request = backupPath !== null ? { ...args, backupFile: selectedBrowserFile(backupPath) } : args;
+      let request = backupPath !== null ? { ...args, backupFile: selectedBrowserFile(backupPath) } : args;
+      const profile = typeof args?.profile === 'string' ? args.profile : this.currentProfile ?? '';
+      const tickets = this.tickets.get(profile);
+      const usingPin = args?.quickPin === true && (command === 'vault_unlock' || command === 'verify_screen_password');
+      if (usingPin) {
+        if (!tickets?.pin || tickets.tries < 1) throw new Error('Primary password required');
+        tickets.tries--;
+        request = { ...request, ticket: tickets.pin };
+      }
+      if (command === 'vault_unlock_passkey') {
+        const id = args?.credentialId;
+        const ticket = Array.isArray(id) && tickets?.passkeys.find(([key]) => key.length === id.length && key.every((b, i) => b === id[i]))?.[1];
+        if (!ticket) throw new Error('Primary password required');
+        request = { ...request, ticket };
+      }
       const result = await this.send(command, request) as T;
       this.active(generation);
+      if (usingPin && tickets) tickets.tries = 5;
+      if (command === 'vault_status') return { ...result, pin_available: !!tickets?.pin && tickets.tries > 0,
+        passkey_available: !!tickets?.passkeys.length } as T;
+      if (command === 'delete_profile' || importing) this.forgetTickets(profile);
       if (backupPath !== null) forgetBrowserFiles([backupPath]);
       if (command === 'export_identity' && typeof args?.destPath === 'string') {
         const url = URL.createObjectURL(result as Blob);
@@ -179,6 +209,7 @@ export class BrowserCoreClient implements BrowserBackend {
         return null as T;
       }
       if (opening) {
+        this.currentProfile = profile;
         this.unlocked = true;
         if (this.reconnectAfterOpen) {
           this.reconnectAfterOpen = false;
@@ -186,6 +217,13 @@ export class BrowserCoreClient implements BrowserBackend {
         }
       }
       if (command === 'vault_create' || importing) void navigator.storage?.persist?.().catch(() => false);
+      const issued = command === 'vault_create' || (command === 'vault_unlock' && !usingPin) || command === 'enroll_passkey' || command === 'change_passphrase';
+      if (issued) {
+        const next = result as QuickTickets | null;
+        this.forgetTickets(profile);
+        if (next && Array.isArray(next.passkeys)) this.tickets.set(profile, { ...next, tries: 5 });
+        return null as T;
+      }
       if (command === 'browser_diagnostics') return { ...result, page_startup_ms: this.timings.snapshot() } as T;
       return result;
     } catch (error) {
@@ -202,6 +240,12 @@ export class BrowserCoreClient implements BrowserBackend {
     listeners.add(callback);
     return Promise.resolve(() => { listeners!.delete(callback); });
   }
+  /** A departing document must never start another worker. A vault lock alone is reversible. */
+  dispose(): void {
+    this.disposed = true;
+    for (const profile of this.tickets.keys()) this.forgetTickets(profile);
+    this.terminate('Browser page closed');
+  }
   terminate(message = 'Profile locked'): void {
     this.generation++; this.locking = false;
     this.configAbort?.abort(); this.configAbort = null; this.configured = null;
@@ -209,7 +253,7 @@ export class BrowserCoreClient implements BrowserBackend {
     this.timings.reset();
     this.rtc?.close(); this.rtc = null;
     this.worker?.terminate(); this.worker = null; this.init = null;
-    this.unlocked = false;
+    this.unlocked = false; this.currentProfile = null;
     this.profileOperation = null;
     this.reconnectAfterOpen = false;
     for (const pending of this.pending.values()) pending.reject(new Error(message));
@@ -238,6 +282,7 @@ export class BrowserCoreClient implements BrowserBackend {
     await this.invoke('retry_network');
   }
   async unlockPasskey(profile: string, totpCode?: string, screenOnly = false): Promise<void> {
+    if (!screenOnly && !this.tickets.get(profile)?.passkeys.length) throw new Error('Primary password required');
     const entries = await this.invoke<{ credentialId: number[]; rpId: string; salt: number[] }[]>('passkey_entries', { profile });
     const result = await unlockBrowserPasskey(entries.map(entry => ({ credentialId: new Uint8Array(entry.credentialId), rpId: entry.rpId, salt: new Uint8Array(entry.salt) })));
     const prf = [...result.prf];

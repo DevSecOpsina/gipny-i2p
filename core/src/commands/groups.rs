@@ -85,6 +85,7 @@ pub(crate) async fn send_group_message(
     attachments: Vec<serde_json::Value>,
     ttl_secs: Option<u64>,
     reply_to: Option<i64>,
+    silent: Option<bool>,
     ctx: State<'_, AppCtx>,
 ) -> Result<i64, String> {
     let gid = parse_group_id(&group_id)?;
@@ -109,7 +110,7 @@ pub(crate) async fn send_group_message(
     let ttl = ttl_secs.map(std::time::Duration::from_secs);
     core_of(&ctx)
         .await?
-        .send_to_group(&gid, body, pending, ttl, reply_to)
+        .send_to_group(&gid, body, pending, ttl, reply_to, silent.unwrap_or(false))
         .await
         .map_err(err)
 }
@@ -121,6 +122,7 @@ pub(crate) async fn send_group_message_paths(
     paths: Vec<String>,
     ttl_secs: Option<u64>,
     reply_to: Option<i64>,
+    silent: Option<bool>,
     ctx: State<'_, AppCtx>,
 ) -> Result<i64, String> {
     let gid = parse_group_id(&group_id)?;
@@ -128,7 +130,7 @@ pub(crate) async fn send_group_message_paths(
     let ttl = ttl_secs.map(std::time::Duration::from_secs);
     if paths.is_empty() {
         return core
-            .send_to_group(&gid, body, vec![], ttl, reply_to)
+            .send_to_group(&gid, body, vec![], ttl, reply_to, silent.unwrap_or(false))
             .await
             .map_err(err);
     }
@@ -136,10 +138,12 @@ pub(crate) async fn send_group_message_paths(
     let mut last_id = 0;
     for (i, p) in paths.iter().enumerate() {
         let pa = read_one_attachment(p, sanitize)?;
-        let msg_body = if i == 0 { body.clone() } else { String::new() };
+        let msg_body = if i == 0 { body.clone() } else if body.starts_with(r#"GIPNY/1 {"kind":"spoiler","#) {
+            r#"GIPNY/1 {"kind":"spoiler","text":""}"#.to_owned()
+        } else { String::new() };
         let rt = if i == 0 { reply_to } else { None };
         last_id = core
-            .send_to_group(&gid, msg_body, vec![pa], ttl, rt)
+            .send_to_group(&gid, msg_body, vec![pa], ttl, rt, silent.unwrap_or(false))
             .await
             .map_err(err)?;
     }
@@ -155,10 +159,12 @@ pub(crate) async fn delete_group(group_id: String, ctx: State<'_, AppCtx>) -> Re
 #[tauri::command]
 pub(crate) async fn mark_group_read(
     group_id: String,
+    unread: Option<bool>,
     ctx: State<'_, AppCtx>,
 ) -> Result<(), String> {
     let gid = parse_group_id(&group_id)?;
-    core_of(&ctx).await?.db().mark_group_read(&gid).map_err(err)
+    let core = core_of(&ctx).await?;
+    if unread == Some(true) { core.db().mark_group_unread(&gid) } else { core.db().mark_group_read(&gid) }.map_err(err)
 }
 
 #[tauri::command]

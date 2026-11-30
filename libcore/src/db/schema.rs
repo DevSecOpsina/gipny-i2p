@@ -101,7 +101,22 @@ impl Db {
             "INTEGER NOT NULL DEFAULT 0",
         )?;
         Self::ensure_column(conn, "messages", "reply_to", "INTEGER")?;
+        {
+            // A previous client can already have received a structured reply as ordinary text.
+            let tx = conn.unchecked_transaction()?;
+            if Self::ensure_column(&tx, "messages", "rich_activity", "INTEGER NOT NULL DEFAULT 0")? {
+                let mut query = tx.prepare("SELECT id,body FROM messages WHERE reply_to IS NOT NULL AND substr(body,1,9)='GIPNY/1! '")?;
+                let mut candidates = query.query([])?;
+                while let Some(row) = candidates.next()? {
+                    if Self::rich_activity(&row.get::<_,String>(1)?) {
+                        tx.execute("UPDATE messages SET rich_activity=1,read=1 WHERE id=?1", [row.get::<_,i64>(0)?])?;
+                    }
+                }
+            }
+            tx.commit()?;
+        }
         Self::ensure_column(conn, "messages", "delivery_expired_at", "INTEGER")?;
+        Self::ensure_column(conn, "contacts", "private_note", "TEXT")?;
         Self::ensure_column(conn, "sessions", "pending_initial", "BLOB")?;
         conn.execute_batch("CREATE TABLE IF NOT EXISTS personal_terminal_key (
             singleton INTEGER PRIMARY KEY CHECK(singleton=1), private_key BLOB NOT NULL
@@ -157,6 +172,11 @@ impl Db {
             CREATE INDEX IF NOT EXISTS idx_messages_outbox
                 ON messages(contact_id, sent, delivered)
                 WHERE direction = 1;
+            CREATE TABLE IF NOT EXISTS pending_replies (
+                message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+                author BLOB NOT NULL, origin INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_pending_reply_origin ON pending_replies(author,origin);
             CREATE INDEX IF NOT EXISTS idx_messages_reply_to
                 ON messages(reply_to)
                 WHERE reply_to IS NOT NULL;
@@ -456,7 +476,11 @@ impl Db {
         ",
         )?;
         Self::migrate_dm(conn)?;
+        Self::migrate_organizer(conn)?;
         conn.execute_batch("
+            CREATE TRIGGER IF NOT EXISTS drop_redacted_pending_reply AFTER UPDATE OF deleted_at ON messages
+            WHEN NEW.deleted_at IS NOT NULL BEGIN DELETE FROM pending_replies WHERE message_id=NEW.id; END;
+
             CREATE TRIGGER IF NOT EXISTS tr_stop_prepared_deposit
             AFTER UPDATE OF delivered, deleted_at, delivery_expired_at ON messages
             WHEN NEW.delivered != 0 OR NEW.deleted_at IS NOT NULL OR NEW.delivery_expired_at IS NOT NULL
@@ -480,6 +504,8 @@ impl Db {
                     CAST(MIN(COALESCE(expires_at, 9223372036854775807), sent_at + {RETRY_TTL_MS}) AS INTEGER) AS deadline
                 FROM messages WHERE direction=1 AND delivered=0 AND delivery_expired_at IS NULL AND deleted_at IS NULL;
         "))?;
+        Self::ensure_column(conn, "contacts", "manual_unread", "INTEGER NOT NULL DEFAULT 0")?;
+        Self::ensure_column(conn, "groups", "manual_unread", "INTEGER NOT NULL DEFAULT 0")?;
         Self::ensure_column(conn,"view_once_seen","contact_id","INTEGER")?;
         Self::migrate_delivery_receipts(conn)?;
         Self::migrate_inbox(conn)?;

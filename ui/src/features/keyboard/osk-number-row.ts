@@ -6,6 +6,7 @@ const DIGITS = [...'1234567890'];
 // kh(basic)/in(deva); Vietnamese Telex and Chinese pinyin use US QWERTY.
 const SHIFT: Readonly<Record<LayoutId, readonly string[]>> = {
   en: [...'!@#$%^&*()'],
+  es: [...'!"·$%&/()='],
   ru: [...'!"№;%:?*()'],
   uk: [...'!"№;%:?*()'],
   de: [...'!"§$%&/()='],

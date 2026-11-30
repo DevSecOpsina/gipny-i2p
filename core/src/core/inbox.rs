@@ -360,7 +360,7 @@ impl Core {
                     self.db.if_message_live(committed.id, || { let _ = self.events.try_send(CoreEvent::IncomingMessage {
                         contact_id: Some(contact_id), group_id: None, sender_sign_pk: Some(to_hex(&contact.identity_sign)),
                         message_id: committed.id, body: payload.body.clone(), sent_at: payload.sent_at,
-                        notify_sound: payload.notify_sound.clone(), console_kind: None,
+                        notify_sound: payload.notify_sound.clone(), console_kind: None, reply_to_me: false, reply_to: None,
                     }); })?;
                 }
                 let _ = self.send_ack(&contact, &payload).await;
@@ -503,7 +503,7 @@ impl Core {
             };
             if let Some(local_id) = lookup {
                 if self.db.get_message(local_id)?.is_some_and(|message| message.deleted_at.is_some()) { return Ok(()); }
-                self.db.update_message_body(local_id, &payload.body)?;
+                if !self.db.try_update_message_body(local_id, &payload.body)? { return Ok(()); }
                 if let Some(btns) = &payload.buttons {
                     if let Ok(b) = bincode::serialize(btns) {
                         self.db.set_setting(&format!("buttons_{}", local_id), &b)?;
@@ -652,13 +652,18 @@ impl Core {
             });
         }
         gipny_libcore::debug_trace!("[relay-client] received msg id={} from contact {}", mid, contact_id);
+        let reply_to = self.db.get_message(mid)?.and_then(|row| row.reply_to);
+        let reply_to_me = match reply_to {
+            Some(id) => self.db.get_message(id)?.is_some_and(|parent| matches!(parent.direction, Direction::Out) && parent.deleted_at.is_none() && parent.expires_at.is_none_or(|expiry| expiry > now_ms())),
+            None => false,
+        };
         let body_for_event = payload.body.clone();
         self.db.if_message_live(mid, || { let _ = self.events.try_send(CoreEvent::IncomingMessage {
             contact_id: if group_id_for_event.is_none() { Some(contact_id) } else { None },
             group_id: group_id_for_event.as_deref().map(to_hex),
             sender_sign_pk: Some(to_hex(&contact.identity_sign)),
             message_id: mid,
-            body: body_for_event, sent_at: payload.sent_at,
+            body: body_for_event, sent_at: payload.sent_at, reply_to_me, reply_to,
             notify_sound: payload.notify_sound.clone(),
             console_kind: payload.console.as_ref().map(|c| c.kind),
         }); })?;

@@ -8,6 +8,7 @@ pub(crate) mod groups;
 pub(crate) mod identity;
 pub(crate) mod messages;
 pub(crate) mod network;
+pub(crate) mod organizer;
 pub(crate) mod pins;
 pub(crate) mod profiles;
 pub(crate) mod updates;

@@ -5,7 +5,10 @@ fn main() {
     use emissary_core::crypto::{base64_encode, sha256::Sha256};
     use gipny_browser_router::{
         bootstrap::is_public_ipv4,
-        ntcp2::{is_allowed_ntcp2_port, verified_peer, MAX_PUBLIC_TARGETS, MAX_TARGET_ROWS},
+        ntcp2::{
+            freshest_endpoints, is_allowed_ntcp2_port, verified_peer, Ranked, MAX_PUBLIC_TARGETS,
+            MAX_TARGET_ROWS,
+        },
     };
     use std::{fs, path::Path};
 
@@ -41,11 +44,23 @@ fn main() {
     };
     files(&root.join("netDb"), &mut paths);
     paths.sort();
-    let mut rows = Vec::new();
-    let mut records = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut public = 0;
+    // Every verified public peer is collected first and ranked afterwards:
+    // cutting at `limit` while walking the hash-ordered netDb kept an arbitrary
+    // slice of the 36 h window instead of the freshest peers.
+    let mut ranked = Vec::new();
+    let mut candidates = Vec::new();
+    let mut fixture_row = None;
     let mut rejected = std::collections::BTreeMap::<String, usize>::new();
+    let row = |address, bytes: &[u8], hash: &str, kind, published_ms: u64| {
+        format!(
+            "{}\t{}\t{}\t{}\t{}",
+            address,
+            base64_encode(bytes),
+            hash,
+            kind,
+            published_ms / 1000
+        )
+    };
     for path in paths {
         let Ok(bytes) = fs::read(&path) else { continue };
         let peer = match verified_peer(&bytes) {
@@ -65,30 +80,42 @@ fn main() {
         if !fixture && !is_public_ipv4(peer.address.ip()) {
             continue;
         }
-        if !fixture && public >= limit {
-            continue;
-        }
         let hash = base64_encode(peer.router.identity.hash());
-        if !seen.insert(hash.clone()) {
+        let published_ms = *peer.router.published.date();
+        if fixture {
+            fixture_row = Some(row(peer.address, &bytes, &hash, "fixture", published_ms));
             continue;
         }
-        if !fixture {
-            public += 1;
-            records.push((hash.clone(), bytes.clone()));
-        }
-        rows.push(format!(
-            "{}\t{}\t{}\t{}\t{}",
-            peer.address,
-            base64_encode(&bytes),
+        ranked.push(Ranked {
+            published_ms,
+            address: peer.address,
             hash,
-            if fixture { "fixture" } else { "netdb" },
-            peer.router.published.date() / 1000
-        ));
+        });
+        candidates.push(bytes);
     }
-    if (!snapshot_mode && !rows.iter().any(|row| row.contains("\tfixture\t"))) || public == 0 {
-        eprintln!("NETDB_NOT_READY public={public} rejected={rejected:?}");
+    let selected = freshest_endpoints(&ranked, limit);
+    let public = selected.len();
+    if (!snapshot_mode && fixture_row.is_none()) || public == 0 {
+        eprintln!(
+            "NETDB_NOT_READY public={public} verified={} rejected={rejected:?}",
+            ranked.len()
+        );
         std::process::exit(2);
     }
+    let mut rows = Vec::new();
+    let mut records = Vec::new();
+    for &index in &selected {
+        let peer = &ranked[index];
+        rows.push(row(
+            peer.address,
+            &candidates[index],
+            &peer.hash,
+            "netdb",
+            peer.published_ms,
+        ));
+        records.push((peer.hash.clone(), candidates[index].clone()));
+    }
+    rows.extend(fixture_row);
     // At most MAX_PUBLIC_TARGETS public rows plus the single router.info
     // fixture row: exactly what the forwarder's load_targets accepts.
     assert!(rows.len() <= MAX_TARGET_ROWS);
@@ -138,9 +165,18 @@ fn main() {
         .expect("snapshot manifest");
         println!("SNAPSHOT_PACKED {manifest}");
     }
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let age_minutes = |index: usize| now_ms.saturating_sub(ranked[index].published_ms) / 60_000;
     println!(
-        "prepared {} verified RouterInfos ({public} public candidates)",
-        rows.len()
+        "prepared {} verified RouterInfos ({public} public candidates of {} verified, \
+         published {}..{} min ago)",
+        rows.len(),
+        ranked.len(),
+        age_minutes(selected[0]),
+        age_minutes(selected[public - 1])
     );
 }
 

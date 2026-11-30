@@ -37,6 +37,8 @@ export interface VaultStatus {
    * in the backend, rather than in UI preferences. */
   totp_enabled?: boolean;
   biometric_available?: boolean;
+  pin_available?: boolean;
+  passkey_available?: boolean;
 }
 
 export interface IdentityCard { sign_pk: string; dh_pk: string; }
@@ -52,6 +54,9 @@ export interface ContactFolder {
 
 /** Per-chat choices override the timer saved by older versions of the app. */
 export interface ChatPrefs {
+  mentionsOnly?: Record<string, boolean>;
+  followedThreads?: Record<string, boolean>;
+  threadRead?: Record<string, number>;
   ttlSecs: number | null;
   ttlChosen: boolean;
   chatTtlSecs?: Record<string, number>;
@@ -196,6 +201,7 @@ export interface Message {
   peer_events?: PeerEvent[];
   buttons?: Button[][] | null;
   reply_to: number | null;
+  changes?: import('../features/messaging/rich-message').ChangeRecord[];
   /** Set when the row is console-framed (command, output or mode marker). */
   console?: ConsoleFrame | null;
 }
@@ -226,6 +232,7 @@ export interface Attachment {
 }
 
 export interface MediaItem {
+  spoiler?: boolean;
   id: number;
   message_id: number;
   name: string;
@@ -284,7 +291,7 @@ export type CheckResult =
 export type CoreEvent =
   | 'RelayConnected' | 'RelayDisconnected'
   | { CallFrame: { contact_id: number; frame: string; sent_at: number } }
-  | { IncomingMessage: { contact_id: number | null; group_id: string | null; sender_sign_pk: string | null; message_id: number; body: string; sent_at: number; notify_sound: string | null; console_kind: number | null } }
+  | { IncomingMessage: { reply_to_me?: boolean; reply_to?: number | null; contact_id: number | null; group_id: string | null; sender_sign_pk: string | null; message_id: number; body: string; sent_at: number; notify_sound: string | null; console_kind: number | null } }
   | { MessageEdited: { message_id: number; body: string; buttons: Button[][] | null } }
   | { MessageDeleted: { contact_id: number; message_id: number; deleted_at: number; pending: boolean; deletion_notice?: DeletionNotice | null } }
   | { PeerEvent: { contact_id: number; message_id: number; events: PeerEvent[] } }
@@ -292,6 +299,7 @@ export type CoreEvent =
   | { MessageUnpinned: { contact_id: number | null; group_id: string | null; message_id: number } }
   | { ViewOnceDeliveryChanged: ViewOnceDelivery }
   | { ViewOnceAvailable: ViewOnceNotice }
+  | { ScheduledQueued: { contact_id: number | null; group_id: string | null } }
   | { MessageDeliveryExpired: DeliveryExpiryNotice }
   | { MessageSent: { message_id: number } }
   | { MessageDelivered: { message_id: number } }
@@ -352,11 +360,11 @@ export class Api {
   static vaultStatus(profile: string): Promise<VaultStatus> {
     return invoke('vault_status', { profile });
   }
-  static vaultCreate(profile: string, pass: string, displayName: string, duressPass: string | null, duressWipe: boolean, maxAttempts: number): Promise<void> {
-    return invoke('vault_create', { profile, pass, displayName, duressPass, duressWipe, maxAttempts });
+  static vaultCreate(profile: string, pass: string, displayName: string, duressPass: string | null, duressWipe: boolean, maxAttempts: number, quick?: { quickPin: string } | { credentialId: number[]; rpId: string; salt: number[]; prf: number[] }): Promise<void> {
+    return invoke('vault_create', { profile, pass, displayName, duressPass, duressWipe, maxAttempts, ...quick });
   }
-  static vaultUnlock(profile: string, pass: string, totpCode?: string): Promise<string | null> {
-    return invoke('vault_unlock', { profile, pass, ...(totpCode ? { totpCode } : {}) });
+  static vaultUnlock(profile: string, pass: string, totpCode?: string, quickPin = false): Promise<string | null> {
+    return invoke('vault_unlock', { profile, pass, ...(quickPin ? { quickPin } : {}), ...(totpCode ? { totpCode } : {}) });
   }
   static vaultUnlockBiometric(profile: string, totpCode?: string): Promise<string | null> {
     return invoke('vault_unlock_biometric', { profile, ...(totpCode ? { totpCode } : {}) });
@@ -375,8 +383,8 @@ export class Api {
       detail: { profile, screenOnly: true, done: (error?: unknown) => error ? reject(error) : resolve() },
     })));
   }
-  static verifyScreenPassword(profile: string, pass: string): Promise<void> {
-    return invoke('verify_screen_password', { profile, pass });
+  static verifyScreenPassword(profile: string, pass: string, quickPin = false): Promise<void> {
+    return invoke('verify_screen_password', { profile, pass, ...(quickPin ? { quickPin } : {}) });
   }
   static vaultLock(): Promise<void> {
     return invoke('vault_lock');
@@ -449,6 +457,12 @@ export class Api {
   static getContact(id: number): Promise<Contact | null> {
     return invoke('get_contact', { id });
   }
+  static getContactNote(id: number, signPk: string): Promise<string> {
+    return invoke('get_contact_note', { id, signPk });
+  }
+  static saveContactNote(id: number, signPk: string, expected: string, note: string): Promise<boolean> {
+    return invoke('save_contact_note', { id, signPk, expected, note });
+  }
   static updateContact(id: number, name: string, trust: number): Promise<void> {
     return invoke('update_contact', { id, name, trust });
   }
@@ -484,6 +498,9 @@ export class Api {
   static sendAgentOff(contactId: number): Promise<number> {
     return invoke('send_agent_off', { contactId });
   }
+  static messageThread(messageId: number, afterId = 0, limit = 100): Promise<Message[]> {
+    return invoke('message_thread', { messageId, afterId, limit });
+  }
   static messagePosition(contactId: number | null, groupId: string | null, messageId: number): Promise<number | null> {
     return invoke('message_position', { contactId, groupId, messageId });
   }
@@ -509,6 +526,9 @@ export class Api {
     return invoke('report_peer_event', { messageId, kind });
   }
 
+  static markUnread(contactId: number | null, groupId: string | null): Promise<void> {
+    return groupId !== null ? invoke('mark_group_read', { groupId, unread: true }) : invoke('mark_read', { contactId, unread: true });
+  }
   static clearDmChat(contactId: number): Promise<number> {
     return invoke('clear_dm_chat', { contactId });
   }
@@ -525,12 +545,12 @@ export class Api {
   static acknowledgeDeliveryExpiryNotices(profile: string, messageIds: number[]): Promise<void> {
     return invoke('acknowledge_delivery_expiry_notices', { profile, messageIds });
   }
-  static sendMessage(contactId: number, body: string, attachments: PendingAttachment[] = [], ttlSecs: number | null = DEFAULT_TTL_SECS, replyTo: number | null = null): Promise<number> {
-    return invoke('send_message', { contactId, body, attachments, ttlSecs, replyTo });
+  static sendMessage(contactId: number, body: string, attachments: PendingAttachment[] = [], ttlSecs: number | null = DEFAULT_TTL_SECS, replyTo: number | null = null, silent = false): Promise<number> {
+    return invoke('send_message', { contactId, body, attachments, ttlSecs, replyTo, ...(silent ? { silent: true } : {}) });
   }
-  static sendMessagePaths(contactId: number, body: string, paths: string[] = [], ttlSecs: number | null = DEFAULT_TTL_SECS, replyTo: number | null = null): Promise<number> {
-    if (!isTauri) return invoke<number>('send_message', { contactId, body, browserFiles: selectedBrowserFiles(paths), ttlSecs, replyTo }).then(id => { forgetBrowserFiles(paths); return id; });
-    return invoke('send_message_paths', { contactId, body, paths, ttlSecs, replyTo });
+  static sendMessagePaths(contactId: number, body: string, paths: string[] = [], ttlSecs: number | null = DEFAULT_TTL_SECS, replyTo: number | null = null, silent = false): Promise<number> {
+    if (!isTauri) return invoke<number>('send_message', { contactId, body, browserFiles: selectedBrowserFiles(paths), ttlSecs, replyTo, ...(silent ? { silent: true } : {}) }).then(id => { forgetBrowserFiles(paths); return id; });
+    return invoke('send_message_paths', { contactId, body, paths, ttlSecs, replyTo, ...(silent ? { silent: true } : {}) });
   }
   static sendEdit(contactId: number, messageId: number, newBody: string): Promise<void> {
     return invoke('send_edit', { contactId, messageId, newBody });
@@ -636,18 +656,18 @@ export class Api {
     }
     return invoke('play_notify_sound', { name: name ?? null });
   }
-  static notifyOs(title: string, body: string): Promise<void> {
+  static notifyOs(title: string, body: string, silent = false): Promise<void> {
     if (!isTauri) {
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-        new Notification(title, { body });
+        new Notification(title, { body, silent });
       } else if (typeof Notification !== 'undefined' && Notification.permission !== 'denied') {
         Notification.requestPermission().then((perm) => {
-          if (perm === 'granted') new Notification(title, { body });
+          if (perm === 'granted') new Notification(title, { body, silent });
         });
       }
       return Promise.resolve();
     }
-    return invoke('notify_os', { title, body });
+    return invoke('notify_os', { title, body, silent });
   }
   static notifyProbe(): Promise<string> {
     if (!isTauri) return Promise.resolve('web-browser-notifications');
@@ -688,12 +708,12 @@ export class Api {
   static listGroupMessages(groupId: string, limit = 100, beforeId: number | null = null): Promise<Message[]> {
     return invoke('list_group_messages', { groupId, limit, beforeId });
   }
-  static sendGroupMessage(groupId: string, body: string, attachments: PendingAttachment[] = [], ttlSecs: number | null = DEFAULT_TTL_SECS, replyTo: number | null = null): Promise<number> {
-    return invoke('send_group_message', { groupId, body, attachments, ttlSecs, replyTo });
+  static sendGroupMessage(groupId: string, body: string, attachments: PendingAttachment[] = [], ttlSecs: number | null = DEFAULT_TTL_SECS, replyTo: number | null = null, silent = false): Promise<number> {
+    return invoke('send_group_message', { groupId, body, attachments, ttlSecs, replyTo, ...(silent ? { silent: true } : {}) });
   }
-  static sendGroupMessagePaths(groupId: string, body: string, paths: string[] = [], ttlSecs: number | null = DEFAULT_TTL_SECS, replyTo: number | null = null): Promise<number> {
-    if (!isTauri) return invoke<number>('send_group_message', { groupId, body, browserFiles: selectedBrowserFiles(paths), ttlSecs, replyTo }).then(id => { forgetBrowserFiles(paths); return id; });
-    return invoke('send_group_message_paths', { groupId, body, paths, ttlSecs, replyTo });
+  static sendGroupMessagePaths(groupId: string, body: string, paths: string[] = [], ttlSecs: number | null = DEFAULT_TTL_SECS, replyTo: number | null = null, silent = false): Promise<number> {
+    if (!isTauri) return invoke<number>('send_group_message', { groupId, body, browserFiles: selectedBrowserFiles(paths), ttlSecs, replyTo, ...(silent ? { silent: true } : {}) }).then(id => { forgetBrowserFiles(paths); return id; });
+    return invoke('send_group_message_paths', { groupId, body, paths, ttlSecs, replyTo, ...(silent ? { silent: true } : {}) });
   }
   static saveAttachment(attachmentId: number, destPath: string): Promise<void> {
     return invoke('save_attachment', { attachmentId, destPath });
@@ -762,12 +782,9 @@ export class Api {
   }
   /** Avatar picked per key (sign_pk hex → avatar id); unpicked keys get a default. */
   static async getAvatarChoices(): Promise<Record<string, string>> {
-    try {
-      const parsed: unknown = JSON.parse((await invoke<string | null>('get_ui_data', { key: 'avatars' })) ?? '{}');
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, string> : {};
-    } catch {
-      return {};
-    }
+    const parsed: unknown = JSON.parse((await invoke<string | null>('get_ui_data', { key: 'avatars' })) ?? '{}');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid avatar preferences');
+    return parsed as Record<string, string>;
   }
   static setAvatarChoices(choices: Record<string, string>): Promise<void> {
     return invoke('set_ui_data', { key: 'avatars', json: JSON.stringify(choices) });
@@ -791,6 +808,10 @@ export class Api {
           o['saveHistory'] && typeof o['saveHistory'] === 'object' && !Array.isArray(o['saveHistory'])
             ? o['saveHistory'] as Record<string, unknown> : {},
         ).filter(([key, value]) => /^(contact|group):.+$/.test(key) && typeof value === 'boolean')) as Record<string, boolean>,
+        ...Object.fromEntries(['mentionsOnly', 'followedThreads'].filter(k => o[k] && typeof o[k] === 'object' && !Array.isArray(o[k]))
+          .map(k => [k, Object.fromEntries(Object.entries(o[k] as Record<string, unknown>).filter(([,v]) => v === true))])),
+        threadRead: Object.fromEntries(Object.entries(o.threadRead && typeof o.threadRead === 'object' ? o.threadRead : {})
+          .filter(([key, value]) => /^(contact|group):.+\/[1-9]\d*$/.test(key) && Number.isSafeInteger(value) && value >= 0)),
         clearOnLock: o['clearOnLock'] === true,
       };
     } catch {
@@ -814,6 +835,9 @@ export class Api {
       const current = await Api.getChatPrefs();
       await Api.setChatPrefs({ ...current, ...patch,
         ...(patch.chatTtlSecs ? { chatTtlSecs: { ...current.chatTtlSecs, ...patch.chatTtlSecs } } : {}),
+        ...(patch.mentionsOnly ? { mentionsOnly: { ...current.mentionsOnly, ...patch.mentionsOnly } } : {}),
+        ...(patch.threadRead ? { threadRead: { ...current.threadRead, ...patch.threadRead } } : {}),
+        ...(patch.followedThreads ? { followedThreads: { ...current.followedThreads, ...patch.followedThreads } } : {}),
         ...(patch.saveHistory ? { saveHistory: { ...current.saveHistory, ...patch.saveHistory } } : {}),
       });
     });

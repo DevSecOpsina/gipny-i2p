@@ -4,7 +4,7 @@ import { t as tr } from '../localization/i18n';
 import { Api } from '../../app/api';
 import type { Store } from '../../app/state';
 import { targetKey } from '../../app/state';
-import { h, fmtFp } from '../../app/view';
+import { busy, h, fmtFp } from '../../app/view';
 import type { App } from '../../app/app';
 
 import { avatarPicker } from '../identity/avatar-picker';
@@ -16,6 +16,9 @@ export class ContactModal {
     if (!c) { this.el = h('div'); close(); return; }
 
     const nameI = h('input', { class: 'input', value: c.name });
+    const note = h('textarea', { class: 'input', rows: 3, maxlength: 4096, disabled: true });
+    const noteError = h('div', { class: 'err', role: 'status' });
+    let savedNote: string | null = null;
     const trustSel = h('select', { class: 'input' },
       h('option', { value: '0', selected: c.trust === 0 }, tr('contact.unverified')),
       h('option', { value: '1', selected: c.trust === 1 }, tr('contact.verified')),
@@ -34,6 +37,7 @@ export class ContactModal {
         chatPreferences(targetKey({ kind: 'contact', id: contactId }), () => store.showToast(tr('chat.ttl_save_failed'), true)),
         avatarPicker(c.sign_pk, tr('contact.only_you_see_this_avatar'), (e) => store.showToast(errorText(e), true)),
         h('div', { class: 'field' }, h('label', null, tr('contact.name')), nameI),
+        h('div', { class: 'field' }, h('label', null, tr('contact.private_note'), note), noteError),
         h('div', { class: 'field' }, h('label', null, tr('contact.trust')), trustSel),
         h('label', { class: 'cb-row' }, botCb, h('span', null, tr('contact.this_is_a_bot'))),
         h('label', { class: 'cb-row' }, muteCb, h('span', null, tr('contact.mute_notifications'))),
@@ -94,17 +98,34 @@ export class ContactModal {
         h('button', { class: 'btn btn-ghost', onClick: close }, tr('common.cancel')),
         h('button', {
           class: 'btn',
-          onClick: async () => {
-            await Api.updateContact(c.id, nameI.value.trim(), parseInt((trustSel as HTMLSelectElement).value) || 0);
-            if (botCb.checked !== !!c.is_bot) await Api.setContactBot(c.id, botCb.checked);
-            if (muteCb.checked !== isMutedNow) await store.toggleMute({ kind: 'contact', id: c.id }, muteCb.checked);
-            await store.refreshContacts();
-            store.showToast(tr('contact.saved'));
-            close();
-          },
+          onClick: (event: Event) => busy(event.currentTarget as HTMLButtonElement, async () => {
+            try {
+              if (savedNote !== null && note.value !== savedNote) {
+                const value = note.value;
+                const updated = await Api.saveContactNote(c.id, c.sign_pk, savedNote, value);
+                if (!this.el.isConnected) return;
+                if (!updated) { noteError.textContent = tr('contact.note_changed'); return; }
+                savedNote = value;
+              }
+              await Api.updateContact(c.id, nameI.value.trim(), parseInt((trustSel as HTMLSelectElement).value) || 0);
+              if (!this.el.isConnected) return;
+              if (botCb.checked !== !!c.is_bot) await Api.setContactBot(c.id, botCb.checked);
+              if (muteCb.checked !== isMutedNow) await store.toggleMute({ kind: 'contact', id: c.id }, muteCb.checked);
+              await store.refreshContacts();
+              store.showToast(tr('contact.saved'));
+              close();
+            } catch (error) { if (this.el.isConnected) noteError.textContent = errorText(error); }
+          }),
         }, tr('common.save')),
       ),
     );
+    void Api.getContactNote(c.id, c.sign_pk).then(value => {
+      if (!this.el.isConnected) return;
+      savedNote = value;
+      note.value = value;
+      note.disabled = false;
+    }).catch(error => { if (this.el.isConnected) noteError.textContent = errorText(error); });
+    this.el.addEventListener('gipny-modal-close', () => { savedNote = null; note.value = ''; }, { once: true });
   }
 }
 

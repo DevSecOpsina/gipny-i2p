@@ -13,13 +13,13 @@ try {
   const page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   let checked = 0;
-  for (const viewport of [{ width: 360, height: 780 }, { width: 780, height: 360 }]) for (const lang of ['en', 'ru', 'uk', 'de', 'vi', 'hi', 'km', 'zh']) for (const scene of ['chat', 'auth']) {
+  for (const viewport of [{ width: 360, height: 780 }, { width: 780, height: 360 }]) for (const lang of ['en', 'ru', 'uk', 'de', 'vi', 'hi', 'km', 'zh', 'es']) for (const scene of ['chat', 'auth']) {
     await page.setViewportSize(viewport);
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/dev/frame.html?scene=${scene}&theme=dark&lang=${lang}&osk=1`);
     await page.waitForSelector(`[data-preview-ready="${scene}"]`);
     const field = page.locator(scene === 'chat' ? '.chat-input textarea' : '#create-name');
     await field.focus(); await page.waitForSelector('.osk:not([hidden])');
-    for (let attempt = 0; await page.locator('.osk').getAttribute('data-layout') !== lang && attempt < 8; attempt++) await page.locator('[data-k="layout"]').click();
+    for (let attempt = 0; await page.locator('.osk').getAttribute('data-layout') !== lang && attempt < 9; attempt++) await page.locator('[data-k="layout"]').click();
     assert.equal(await page.locator('.osk').getAttribute('data-layout'), lang);
     const numbers = page.locator('.osk-number-row .osk-key');
     assert.deepEqual(await numbers.allTextContents(), [...'1234567890']);
@@ -83,7 +83,7 @@ try {
     const f = page.locator('.chat-input textarea');
     await f.focus();
     await page.waitForSelector('.osk:not([hidden])');
-    for (let attempt = 0; await page.locator('.osk').getAttribute('data-layout') !== testLang && attempt < 8; attempt++) await page.locator('[data-k="layout"]').click();
+    for (let attempt = 0; await page.locator('.osk').getAttribute('data-layout') !== testLang && attempt < 9; attempt++) await page.locator('[data-k="layout"]').click();
     assert.equal(await page.locator('.osk').getAttribute('data-layout'), testLang);
     const themeStyling = await page.evaluate(() => {
       const normalKey = document.querySelector('.osk-number-row button');

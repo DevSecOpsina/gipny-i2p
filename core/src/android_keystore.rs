@@ -40,6 +40,19 @@ pub fn configure(app: &tauri::AppHandle) {
     let dispatched = window.with_webview(|platform| {
         platform.jni_handle().exec(|env, activity, _webview| {
             let result: JniResult<bool> = env.with_local_frame(16, |env| {
+                // Android restricts /proc boot_id on some releases. BOOT_COUNT
+                // is an OS setting shared by every app start in the same boot.
+                let boot_count = (|| -> JniResult<i32> {
+                    let resolver = env.call_method(activity, "getContentResolver", "()Landroid/content/ContentResolver;", &[])?.l()?;
+                    let key = env.new_string("boot_count")?;
+                    env.call_static_method("android/provider/Settings$Global", "getInt",
+                        "(Landroid/content/ContentResolver;Ljava/lang/String;I)I",
+                        &[JValue::Object(&resolver), JValue::Object(&key), JValue::Int(-1)])?.i()
+                })();
+                match boot_count {
+                    Ok(count) => crate::boot_session::set_android_boot_count(count),
+                    Err(_) => { let _ = env.exception_clear(); }
+                }
                 let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
                 let name = env.new_string("app.gipny.DeviceKeystore")?;
                 let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;

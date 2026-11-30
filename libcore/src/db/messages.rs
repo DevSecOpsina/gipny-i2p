@@ -122,13 +122,19 @@ impl Db {
     }
 
     pub fn update_message_body(&self, id: i64, body: &str) -> Result<()> {
+        self.try_update_message_body(id, body).map(|_| ())
+    }
+
+    pub fn try_update_message_body(&self, id: i64, body: &str) -> Result<bool> {
         check_body(body)?;
         self.with_conn(|c| {
-            c.execute(
-                "UPDATE messages SET body = ?1 WHERE id = ?2 AND deleted_at IS NULL",
-                params![body, id],
+            let changed = c.execute(
+                "UPDATE messages SET body=?1 WHERE id=?2 AND deleted_at IS NULL AND rich_activity=0
+                 AND CASE WHEN substr(body,1,8)='GIPNY/1 ' AND json_valid(substr(body,9))
+                     THEN COALESCE(json_extract(substr(body,9),'$.kind') NOT IN ('poll','checklist'),1) ELSE 1 END",
+                params![body,id],
             )?;
-            Ok(())
+            Ok(changed != 0)
         })
     }
 
@@ -197,7 +203,7 @@ impl Db {
                 .prepare_cached(concat!(
                     "SELECT ",
                     message_cols!(),
-                    " FROM messages WHERE contact_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3"
+                    " FROM messages WHERE rich_activity=0 AND contact_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3"
                 ))?
                 .query_map(params![contact_id, b, limit], Self::map_message)?
                 .collect_rows(),
@@ -205,7 +211,7 @@ impl Db {
                 .prepare_cached(concat!(
                     "SELECT ",
                     message_cols!(),
-                    " FROM messages WHERE contact_id = ?1 ORDER BY id DESC LIMIT ?2"
+                    " FROM messages WHERE rich_activity=0 AND contact_id = ?1 ORDER BY id DESC LIMIT ?2"
                 ))?
                 .query_map(params![contact_id, limit], Self::map_message)?
                 .collect_rows(),
@@ -223,7 +229,7 @@ impl Db {
                 .prepare_cached(concat!(
                     "SELECT ",
                     message_cols!(),
-                    " FROM messages WHERE group_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3"
+                    " FROM messages WHERE rich_activity=0 AND group_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3"
                 ))?
                 .query_map(params![group_id, b, limit], Self::map_message)?
                 .collect_rows(),
@@ -231,21 +237,50 @@ impl Db {
                 .prepare_cached(concat!(
                     "SELECT ",
                     message_cols!(),
-                    " FROM messages WHERE group_id = ?1 ORDER BY id DESC LIMIT ?2"
+                    " FROM messages WHERE rich_activity=0 AND group_id = ?1 ORDER BY id DESC LIMIT ?2"
                 ))?
                 .query_map(params![group_id, limit], Self::map_message)?
                 .collect_rows(),
         })
     }
 
+    pub fn interaction_replies(&self, ids: &[i64]) -> Result<Vec<Message>> {
+        if ids.is_empty() { return Ok(Vec::new()); }
+        let placeholders = vec!["?"; ids.len()].join(",");
+        let sql = format!("SELECT {} FROM messages m JOIN messages p ON p.id=m.reply_to
+            WHERE m.reply_to IN ({}) AND m.rich_activity=1
+            AND m.contact_id IS p.contact_id AND m.group_id IS p.group_id
+            AND m.deleted_at IS NULL AND p.deleted_at IS NULL AND (m.expires_at IS NULL OR m.expires_at>?)
+            AND (p.expires_at IS NULL OR p.expires_at>?)", message_cols_m!(), placeholders);
+        let now = now_ms();
+        self.with_conn(|c| c.prepare(&sql)?.query_map(
+            rusqlite::params_from_iter(ids.iter().copied().chain([now,now])), Self::map_message)?.collect_rows())
+    }
+
+    /// All live ancestors and descendants of a reply, confined to its conversation.
+    pub fn message_thread(&self, id: i64, after: i64, limit: i64) -> Result<Vec<Message>> {
+        self.with_conn(|c| c.prepare_cached(concat!(
+            "WITH RECURSIVE thread(id,reply_to,contact_id,group_id) AS (
+               SELECT id,reply_to,contact_id,group_id FROM messages
+               WHERE id=?1 AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at>?2)
+               UNION
+               SELECT m.id,m.reply_to,m.contact_id,m.group_id FROM thread t JOIN messages m
+                 ON (m.id=t.reply_to OR m.reply_to=t.id)
+                AND m.contact_id IS t.contact_id AND m.group_id IS t.group_id
+               WHERE m.deleted_at IS NULL AND (m.expires_at IS NULL OR m.expires_at>?2)
+             ) SELECT ", message_cols_m!(),
+            " FROM thread t JOIN messages m ON m.id=t.id WHERE m.rich_activity=0 AND m.id>?3 ORDER BY m.id LIMIT ?4"
+        ))?.query_map(params![id,now_ms(),after,limit.clamp(1, 200)], Self::map_message)?.collect_rows())
+    }
+
     pub fn message_position_dm(&self, contact_id: i64, message_id: i64) -> Result<Option<i64>> {
         self.with_conn(|c| {
             let exists: bool = c.prepare_cached(
-                "SELECT 1 FROM messages WHERE id = ?1 AND contact_id = ?2 AND group_id IS NULL")?
+                "SELECT 1 FROM messages WHERE rich_activity=0 AND id = ?1 AND contact_id = ?2 AND group_id IS NULL")?
                 .query_row(params![message_id, contact_id], |_| Ok(())).optional()?.is_some();
             if !exists { return Ok(None); }
             let n: i64 = c.prepare_cached(
-                "SELECT COUNT(*) FROM messages WHERE contact_id = ?1 AND group_id IS NULL AND id > ?2")?
+                "SELECT COUNT(*) FROM messages WHERE rich_activity=0 AND contact_id = ?1 AND group_id IS NULL AND id > ?2")?
                 .query_row(params![contact_id, message_id], |r| r.get(0))?;
             Ok(Some(n))
         })
@@ -254,7 +289,7 @@ impl Db {
     pub fn message_position_group(&self, group_id: &[u8], message_id: i64) -> Result<Option<i64>> {
         self.with_conn(|c| {
             let exists: bool = c
-                .prepare_cached("SELECT 1 FROM messages WHERE id = ?1 AND group_id = ?2")?
+                .prepare_cached("SELECT 1 FROM messages WHERE rich_activity=0 AND id = ?1 AND group_id = ?2")?
                 .query_row(params![message_id, group_id], |_| Ok(()))
                 .optional()?
                 .is_some();
@@ -262,15 +297,23 @@ impl Db {
                 return Ok(None);
             }
             let n: i64 = c
-                .prepare_cached("SELECT COUNT(*) FROM messages WHERE group_id = ?1 AND id > ?2")?
+                .prepare_cached("SELECT COUNT(*) FROM messages WHERE rich_activity=0 AND group_id = ?1 AND id > ?2")?
                 .query_row(params![group_id, message_id], |r| r.get(0))?;
             Ok(Some(n))
         })
     }
 
-    pub fn mark_read(&self, contact_id: i64) -> Result<()> {
+    pub fn mark_unread(&self, contact_id: i64) -> Result<()> {
         self.with_conn(|c| {
-            c.execute(
+            c.execute("UPDATE contacts SET manual_unread=1 WHERE id=?1", params![contact_id])?;
+            Ok(())
+        })
+    }
+
+    pub fn mark_read(&self, contact_id: i64) -> Result<()> {
+        self.with_tx(|tx| {
+            tx.execute("UPDATE contacts SET manual_unread=0 WHERE id=?1 AND manual_unread!=0", params![contact_id])?;
+            tx.execute(
                 "UPDATE messages SET read = 1 WHERE contact_id = ?1 AND direction = 0 AND read = 0",
                 params![contact_id],
             )?;
@@ -278,9 +321,17 @@ impl Db {
         })
     }
 
-    pub fn mark_group_read(&self, group_id: &[u8]) -> Result<()> {
+    pub fn mark_group_unread(&self, group_id: &[u8]) -> Result<()> {
         self.with_conn(|c| {
-            c.execute(
+            c.execute("UPDATE groups SET manual_unread=1 WHERE id=?1", params![group_id])?;
+            Ok(())
+        })
+    }
+
+    pub fn mark_group_read(&self, group_id: &[u8]) -> Result<()> {
+        self.with_tx(|tx| {
+            tx.execute("UPDATE groups SET manual_unread=0 WHERE id=?1 AND manual_unread!=0", params![group_id])?;
+            tx.execute(
                 "UPDATE messages SET read = 1 WHERE group_id = ?1 AND direction = 0 AND read = 0",
                 params![group_id],
             )?;
@@ -291,7 +342,7 @@ impl Db {
     pub fn unread_count(&self, contact_id: i64) -> Result<i64> {
         self.with_conn(|c| {
             Ok(c.prepare_cached(
-            "SELECT COUNT(*) FROM messages WHERE contact_id = ?1 AND direction = 0 AND read = 0")?
+            "SELECT MAX(COUNT(*), COALESCE((SELECT manual_unread FROM contacts WHERE id=?1),0)) FROM messages WHERE contact_id = ?1 AND direction = 0 AND read = 0")?
             .query_row(params![contact_id], |r| r.get(0))?)
         })
     }
@@ -299,7 +350,7 @@ impl Db {
     pub fn group_unread_count(&self, group_id: &[u8]) -> Result<i64> {
         self.with_conn(|c| {
             Ok(c.prepare_cached(
-                "SELECT COUNT(*) FROM messages WHERE group_id = ?1 AND direction = 0 AND read = 0",
+                "SELECT MAX(COUNT(*), COALESCE((SELECT manual_unread FROM groups WHERE id=?1),0)) FROM messages WHERE group_id = ?1 AND direction = 0 AND read = 0",
             )?
             .query_row(params![group_id], |r| r.get(0))?)
         })
@@ -397,7 +448,7 @@ impl Db {
                     "SELECT ",
                     message_cols_m!(),
                     " FROM messages m JOIN messages_fts f ON f.rowid = m.id
-                  WHERE messages_fts MATCH ?1 AND m.contact_id = ?2 ORDER BY m.id DESC LIMIT ?3"
+                  WHERE m.rich_activity=0 AND messages_fts MATCH ?1 AND m.contact_id = ?2 ORDER BY m.id DESC LIMIT ?3"
                 ))?
                 .query_map(params![query, cid, limit], Self::map_message)?
                 .collect_rows(),
@@ -406,7 +457,7 @@ impl Db {
                     "SELECT ",
                     message_cols_m!(),
                     " FROM messages m JOIN messages_fts f ON f.rowid = m.id
-                  WHERE messages_fts MATCH ?1 AND m.group_id = ?2 ORDER BY m.id DESC LIMIT ?3"
+                  WHERE m.rich_activity=0 AND messages_fts MATCH ?1 AND m.group_id = ?2 ORDER BY m.id DESC LIMIT ?3"
                 ))?
                 .query_map(params![query, gid, limit], Self::map_message)?
                 .collect_rows(),
@@ -415,7 +466,7 @@ impl Db {
                     "SELECT ",
                     message_cols_m!(),
                     " FROM messages m JOIN messages_fts f ON f.rowid = m.id
-                  WHERE messages_fts MATCH ?1 ORDER BY m.id DESC LIMIT ?2"
+                  WHERE m.rich_activity=0 AND messages_fts MATCH ?1 ORDER BY m.id DESC LIMIT ?2"
                 ))?
                 .query_map(params![query, limit], Self::map_message)?
                 .collect_rows(),
@@ -426,6 +477,25 @@ impl Db {
 #[cfg(test)]
 mod history_retention_tests {
     use super::*;
+
+    #[test]
+    fn manual_unread_survives_reopening_and_works_without_incoming_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("unread.db");
+        let db = Db::open_plain(&path).unwrap();
+        let peer = db.add_contact(&[1;32], &[2;32], "", "peer", None).unwrap();
+        db.create_group(b"team", "Team").unwrap();
+        db.mark_unread(peer).unwrap();
+        db.mark_group_unread(b"team").unwrap();
+        drop(db);
+        let db = Db::open_plain(&path).unwrap();
+        assert_eq!(db.unread_count(peer).unwrap(), 1);
+        assert_eq!(db.group_unread_count(b"team").unwrap(), 1);
+        db.mark_read(peer).unwrap();
+        db.mark_group_read(b"team").unwrap();
+        assert_eq!(db.unread_count(peer).unwrap(), 0);
+        assert_eq!(db.group_unread_count(b"team").unwrap(), 0);
+    }
 
     #[test]
     fn group_ttl_expires_pins_and_preserves_attachment_cleanup_across_restart() {

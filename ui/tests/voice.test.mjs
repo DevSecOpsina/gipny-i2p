@@ -122,6 +122,11 @@ try {
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('.voice-panel audio')?.readyState >= 1);
   await capture(page, 'preview');
+  for (const rate of [1.5, 2, 1]) {
+    await page.getByRole('button', { name: /Playback speed/ }).click();
+    assert.equal(await page.locator('.voice-panel audio').evaluate(media => media.playbackRate), rate);
+    assert.equal(await page.locator('.voice-speed').textContent(), rate + '×');
+  }
   const wave = await page.evaluate(async () => {
     const audio = document.querySelector('.voice-panel audio');
     const bytes = new Uint8Array(await (await fetch(audio.src)).arrayBuffer());

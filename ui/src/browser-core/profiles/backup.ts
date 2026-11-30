@@ -34,6 +34,7 @@ function filesIn(state: BrowserState): FileEntry[] {
     if (!bits) existing.held = null;
     else if (existing.held) bits.forEach((byte, i) => { existing.held![i] = existing.held![i]! | byte; });
   };
+  for (const item of state.personalItems ?? []) if (item.storage) add(item, item.storage.size);
   for (const attachment of state.attachments) {
     if (attachment.storage) add(attachment, attachment.size);
     else {

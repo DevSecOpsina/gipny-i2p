@@ -1,3 +1,6 @@
+import { cardBody, plainBody, readCard, previewText, isChangeLive, changeBody, interactions, messageAuthor, REACTIONS, type Change } from './rich-message';
+import { cardControls, chooseMember, composeCard } from './rich-controls';
+import { openFollowedThreads, openThread } from './thread';
 import { ViewOnceChat } from './view-once';
 import { lifetimeControls } from './chat-preferences';
 import { DEFAULT_TTL_SECS } from '../../app/message-lifetime';
@@ -14,6 +17,8 @@ import { icon } from '../../app/icons';
 import { onAvatarsChanged } from '../identity/avatars';
 import { View, h, avatar, fmtTime, fmtDate, fmtAgo, trustLabel, short, humanSize, isImageName, mimeFromName } from '../../app/view';
 import type { App } from '../../app/app';
+import { scheduleDialog, referenceActions } from './organizer';
+import { invoke as personalInvoke } from '../../app/api';
 import { PinnedBanner, EditInline, ContextMenu, messageMenuItems, scrollLogToMessage, attachContextMenu } from './actions';
 import { ContactModal } from '../contacts/contact';
 import { GroupModal } from '../groups/group';
@@ -25,7 +30,7 @@ import { detectParticipantLayouts, setChatLayouts } from '../keyboard/osk';
 import { deletionRuns } from './deletion-notices';
 
 import { isVoiceFile, supportsCapture, voiceTime } from '../voice/audio';
-import { recordClip } from '../voice/clip';
+import { playbackSpeedButton, recordClip } from '../voice/clip';
 
 interface PendingFile { name: string; path: string; size: number }
 
@@ -68,6 +73,7 @@ export class ChatView extends View {
   private ownedBlobUrls = new Set<string>();
   private disposed = false;
   private draftEpoch = 0;
+  private historyExpiryTimer?: number;
   private filePickers = new Set<HTMLInputElement>();
   private deletedSeen = new Set<number>();
   private pinnedBanner: PinnedBanner;
@@ -80,6 +86,13 @@ export class ChatView extends View {
   /** What the user typed into the inline editor, kept across re-renders. */
   private editDraft: string | undefined;
   private replyTo: Message | null = null;
+  private spoilerDraft = false;
+  private mention: { sign_pk: string; name: string } | null = null;
+  private richDraft = h('button', { type: 'button', class: 'btn btn-sm btn-ghost', hidden: true, onClick: () => {
+    this.mention = null; this.spoilerDraft = false; this.updateRichDraft();
+  } });
+  private revealed = new Set<number>();
+
   private replyChip: HTMLElement;
   private pasteHandler: (e: ClipboardEvent) => void;
   private copyHandler: (e: ClipboardEvent) => void;
@@ -410,7 +423,7 @@ export class ChatView extends View {
       this.pinnedBanner.el,
       this.logWrap,
       h('div', { class: 'chat-input' },
-        this.replyChip,
+        this.richDraft, this.replyChip,
         this.fileChips,
         h('div', { class: 'chat-input-row' },
           this.promptEl = h('div', { class: 'prompt' }, '>'),
@@ -438,6 +451,27 @@ export class ChatView extends View {
         ),
         h('div', { class: 'chat-input-meta' },
           h('span', { class: 'chat-e2e' }, icon('lock', 13), tr('about.end_to_end_encryption')),
+          h('button', { class: 'btn btn-sm btn-ghost', type: 'button', 'aria-haspopup': 'menu',
+            title: tr('organizer.send_options'), 'aria-label': tr('organizer.send_options'),
+            onClick: (event: Event) => {
+              const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+              ContextMenu.open(rect.left, rect.top, [
+                ...this.richMenu(),
+                ...(this.input.value.trim() && !this.pending.length && !this.replyTo ? [{ label: tr('organizer.schedule'), onClick: () => {
+                  const draft = this.input.value, body = this.draftBody(draft), ttlSecs = this.ttlSecs ?? DEFAULT_TTL_SECS;
+                  scheduleDialog(this.app,this.store,tr('organizer.schedule'), async (profile,dueAt) => {
+                    await personalInvoke('schedule_text',{ profile,dueAt,ttlSecs,body,
+                      ...(this.target.kind === 'contact' ? {contactId:this.target.id} : {groupId:this.target.id}),
+                    });
+                    if (!this.disposed && this.store.currentProfile.get() === profile && this.input.value === draft) {
+                      this.spoilerDraft = false; this.mention = null; this.updateRichDraft();
+                      this.input.value = ''; this.input.dispatchEvent(new Event('input'));
+                    }
+                  });
+                } }] : []),
+                { label: tr('organizer.send_quiet'), onClick: () => void this.send(true) },
+              ]);
+            } }, '⋯'),
           this.ttlRow,
         ),
       ),
@@ -488,12 +522,20 @@ export class ChatView extends View {
       lastProgress = progress;
     }, false);
     this.sub(store.fileArrived, value => { if (value.mid) this.invalidateFiles(value.mid); }, false);
+    let participantNames = '';
+    const refreshParticipantNames = () => {
+      const names = this.target.kind === 'group' ? store.groupMembers.get().get(this.target.id) ?? []
+        : store.contacts.get().filter(c => this.target.kind === 'contact' && c.id === this.target.id);
+      const current = JSON.stringify(names.map(person => [person.sign_pk, person.name]));
+      if (current !== participantNames) { this.renderedSignatures.clear(); participantNames = current; }
+      this.renderLog();
+    };
     this.sub(store.groupMembers, () => {
       subEl.textContent = computeSub();
-      if (isGroup) this.renderLog();
+      if (isGroup) refreshParticipantNames();
     }, false);
     this.sub(store.pinned, () => this.renderLog(), false);
-    this.sub(store.contacts, () => { renderAgentControls(); this.renderLog(); }, false);
+    this.sub(store.contacts, () => { renderAgentControls(); refreshParticipantNames(); }, false);
     this.sub(store.consoleMode, () => { renderAgentControls(); renderInputMode(); this.renderLog(); }, false);
     this.sub(store.scrollToMessage, (s) => {
       if (!s || !sameTarget(s.target, target)) return;
@@ -541,6 +583,7 @@ export class ChatView extends View {
   captureDraft() {
     return {
       body: this.input.value, pending: [...this.pending], replyTo: this.replyTo,
+      spoilerDraft: this.spoilerDraft, mention: this.mention,
       ttlSecs: this.ttlSecs, history: [...this.consoleHistory], historyIndex: this.historyIndex,
       consoleDraft: this.consoleDraft, consoleClearedThrough: this.consoleClearedThrough,
       editingId: this.editingId,
@@ -554,6 +597,7 @@ export class ChatView extends View {
     this.input.dispatchEvent(new Event('input'));
     this.pending = draft.pending;
     this.replyTo = draft.replyTo;
+    this.spoilerDraft = draft.spoilerDraft; this.mention = draft.mention; this.updateRichDraft();
     this.ttlSecs = draft.ttlSecs;
     this.consoleHistory = draft.history;
     this.historyIndex = draft.historyIndex;
@@ -573,6 +617,7 @@ export class ChatView extends View {
   destroy(): void {
     if (this.disposed) return;
     this.disposed = true;
+    window.clearTimeout(this.historyExpiryTimer);
     this.viewOnce?.destroy();
     setChatLayouts([]);
     this.draftEpoch++;
@@ -634,7 +679,7 @@ export class ChatView extends View {
   private isMessageLive(messageId: number): boolean {
     if (this.disposed || !sameTarget(this.store.selectedChat.get(), this.target)) return false;
     const message = this.messageById(messageId);
-    return message !== undefined && message.deleted_at == null;
+    return message !== undefined && message.deleted_at == null && (message.expires_at == null || message.expires_at > Date.now());
   }
 
   private releaseImage(attachmentId: number): void {
@@ -832,7 +877,7 @@ export class ChatView extends View {
     const consoleFrame = m.console ? JSON.stringify(m.console) : '';
     const peerEvents = m.peer_events?.length ? JSON.stringify(m.peer_events) : '';
     const deletion = m.deleted_at != null ? JSON.stringify((this.deletionGroups.get(m.id) ?? [m]).map(row => [row.id, row.deletion_notice])) : '';
-    return `${m.body}|${m.sent ? 1 : 0}${m.delivered ? 1 : 0}|${m.delivery_expired_at}|${pinned}|${btns}|${consoleFrame}|${m.dm_seq}|${m.deleted_at}|${deletion}|${this.editingId === m.id ? 'e' : ''}|${peerEvents}`;
+    return `${JSON.stringify(m.changes?.filter(isChangeLive) ?? [])}|${this.revealed.has(m.id)}|${m.body}|${m.sent ? 1 : 0}${m.delivered ? 1 : 0}|${m.delivery_expired_at}|${pinned}|${btns}|${consoleFrame}|${m.dm_seq}|${m.deleted_at}|${deletion}|${this.editingId === m.id ? 'e' : ''}|${peerEvents}`;
   }
 
   private renderLog(): void {
@@ -841,9 +886,28 @@ export class ChatView extends View {
     const key = targetKey(this.target) + (consoleMode ? ':console' : ':chat');
     const history = this.store.messages.get().get(targetKey(this.target));
     const all = history ?? [];
-    const windowIds = new Set(all.map(row => row.id));
+    const now = Date.now();
+    const live = all.filter(row => row.deleted_at != null || row.expires_at == null || row.expires_at > now);
+    const windowIds = new Set(live.map(row => row.id));
+    let nextExpiry = Infinity;
+    for (const row of live) {
+      if (row.deleted_at != null) continue;
+      if (row.expires_at != null) nextExpiry = Math.min(nextExpiry, row.expires_at);
+      for (const change of row.changes ?? []) {
+        if (change.expires_at != null && change.expires_at > now) nextExpiry = Math.min(nextExpiry, change.expires_at);
+      }
+    }
+    window.clearTimeout(this.historyExpiryTimer);
+    if (Number.isFinite(nextExpiry)) this.historyExpiryTimer = window.setTimeout(() => this.renderLog(), Math.min(nextExpiry - now, 2147483647));
+    for (const row of all) {
+      if (row.deleted_at != null || row.expires_at == null || row.expires_at > now) continue;
+      this.revealed.delete(row.id);
+      if (this.replyTo?.id === row.id) this.cancelReply();
+      if (this.editingId === row.id) { this.editingId = null; this.editDraft = undefined; }
+    }
+    for (const [attachmentId, messageId] of this.imageMessages) if (!windowIds.has(messageId)) this.releaseImage(attachmentId);
     for (const id of this.fileCache.keys()) if (!windowIds.has(id)) { this.fileCache.delete(id); this.attachmentCache.delete(id); this.fileMessageSignatures.delete(id); this.drawnFiles.delete(id); }
-    const rows = deletionRuns(all.filter((m) => this.showsInLog(m)));
+    const rows = deletionRuns(live.filter((m) => this.showsInLog(m)));
     this.deletionGroups = new Map(rows.filter(row => row.message.deleted_at != null).map(row => [row.message.id, row.members]));
     const list = rows.map(row => row.message);
     const status = list.length || consoleMode ? '' : history ? tr('chat.no_messages')
@@ -1048,6 +1112,14 @@ export class ChatView extends View {
       ? (m.delivery_expired_at != null ? tr('chat.delivery_expired') : m.delivered ? '✓✓' : (m.sent ? '✓' : '🕓'))
       : '';
     const metaTitle = m.delivery_expired_at != null ? tr('chat.delivery_expired') : m.delivered ? tr('chat.delivered') : m.sent ? tr('chat.sent') : tr('chat.queued');
+    const card = readCard(m.body);
+    const concealed = card?.kind === 'spoiler' && !this.revealed.has(m.id);
+    const own = this.store.identity.get()?.card.sign_pk ?? '';
+    const peer = this.store.contacts.get().find(c => this.target.kind === 'contact' && c.id === this.target.id)?.sign_pk ?? '';
+    const author = messageAuthor(m, own, peer);
+    const display = (pk: string) => pk === own ? tr('chat.you') :
+      (this.target.kind === 'group' ? this.store.groupMembers.get().get(this.target.id)?.find(c => c.sign_pk === pk)?.name : null)
+      ?? this.store.contacts.get().find(c => c.sign_pk === pk)?.name ?? short(pk);
     const sender = this.senderNameFor(m);
     const pinned = this.isPinned(m);
     const fromBot = !m.outgoing && this.isFromBot(m);
@@ -1059,7 +1131,17 @@ export class ChatView extends View {
       sender && h('div', { class: 'msg-sender' }, sender),
       replyQuote,
       h('div', { class: 'msg-row' },
-        h('div', { class: 'msg-body' }, m.body,
+        h('div', { class: 'msg-body' },
+          card?.kind === 'spoiler' && h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onClick: () => {
+            if (concealed) this.revealed.add(m.id);
+            else {
+              this.revealed.delete(m.id);
+              for (const [attachmentId, messageId] of this.imageMessages) if (messageId === m.id) this.releaseImage(attachmentId);
+            }
+            this.renderLog();
+          } }, tr(concealed ? 'rich.reveal' : 'rich.hide_spoiler')),
+          concealed ? '' : card?.kind === 'mention' ? '@' + display(card.person) + ' ' + card.text :
+            card && 'text' in card ? card.text : card ? '' : m.body,
           h('span', { class: 'msg-foot' },
             m.dm_seq != null && h('span', { class: 'msg-number', title: tr('chat.local_message_number') }, `#${m.dm_seq} `),
             pinned && h('span', { class: 'msg-pin-indicator', title: tr('chat.pinned') }, '📌'),
@@ -1069,13 +1151,33 @@ export class ChatView extends View {
         ),
       ),
     );
-    attachContextMenu(wrap, () => messageMenuItems(
-      this.store, this.target, m,
-      () => this.startEdit(m),
-      () => this.startReply(m),
-      () => this.openForward(m),
-      () => { void this.deleteForBoth(m); },
-    ));
+    const apply = async (change: Change, seq: number) => {
+      if (!this.isMessageLive(m.id)) return;
+      const remaining = m.expires_at == null ? 90 * 86400 : Math.min(90 * 86400, Math.ceil((m.expires_at - Date.now()) / 1000));
+      if (m.expires_at != null && remaining <= 0) return;
+      try {
+        await this.store.sendMessage(this.target, changeBody(change, seq), [], remaining, m.id, true);
+        await this.store.refreshInteractionParent(this.target, m.id);
+      }
+      catch (e) { this.store.showToast(errorText(e), true); }
+    };
+    const panel = cardControls(m, this.target.kind === 'group' ? card : null, author, own, peer, display, apply, this.app);
+    if (panel.childElementCount) wrap.appendChild(panel);
+    attachContextMenu(wrap, (x, y) => {
+      const base = messageMenuItems(this.store, this.target, m, () => this.startEdit(m), () => this.startReply(m),
+        () => this.openForward(m), () => { void this.deleteForBoth(m); }, this.revealed.has(m.id));
+      base.push(...referenceActions(this.app,this.store,m.id));
+      return [{ label: tr('rich.thread'), onClick: () => openThread(this.app, this.store, this.target, m.id, row => {
+        if (this.disposed || row.deleted_at != null || (row.expires_at != null && row.expires_at <= Date.now())) return;
+        this.replyTo = row; this.renderReplyChip(); this.input.focus();
+      }) }, { label: tr('rich.reactions'), onClick: () => {
+        const state = interactions(card, m.changes ?? [], author, own, peer);
+        ContextMenu.open(x, y, REACTIONS.map(emoji => {
+          const enabled = state.reactions.get(emoji)?.get(own)?.enabled === true;
+          return { label: (enabled ? '✓ ' : '') + emoji, onClick: () => void apply({ kind: 'reaction', emoji, enabled: !enabled }, state.seq + 1) };
+        }));
+      } }, ...base];
+    });
     if (m.peer_events?.length && this.target.kind === 'contact') wrap.appendChild(this.renderPeerEvents(m.peer_events));
     this.loadAttachmentsFor(m.id, wrap);
     if (m.buttons && m.buttons.length > 0 && !m.outgoing) {
@@ -1222,10 +1324,11 @@ export class ChatView extends View {
       class: 'msg out editing',
       'data-mid': String(m.id),
     });
+    const card = readCard(m.body);
     const editor = new EditInline(
-      this.editDraft ?? m.body,
+      this.editDraft ?? (card && 'text' in card ? card.text : m.body),
       (newBody) => {
-        this.store.editMessage(this.target, m.id, newBody)
+        this.store.editMessage(this.target, m.id, card && 'text' in card ? cardBody({ ...card, text: newBody }) : plainBody(newBody))
           .then(() => { this.editingId = null; this.editDraft = undefined; this.renderLog(); })
           .catch((e) => this.store.showToast(tr('chat.edit_failed') + e, true));
       },
@@ -1271,7 +1374,7 @@ export class ChatView extends View {
       ? tr('chat.you')
       : (this.senderNameFor(m) || tr('auth.unknown'));
     const preview = m.body
-      ? (m.body.length > 80 ? m.body.slice(0, 80) + '…' : m.body)
+      ? previewText(m.body).slice(0, 80)
       : tr('chat.attachment');
     this.replyChip.style.display = '';
     this.replyChip.appendChild(h('div', { class: 'reply-chip-bar' }));
@@ -1302,7 +1405,7 @@ export class ChatView extends View {
       ? tr('chat.you')
       : (this.senderNameFor(orig) || tr('auth.unknown'));
     const preview = orig.deleted_at != null ? tr('chat.deleted_number', { number: orig.dm_seq ?? '?' }) : orig.body
-      ? (orig.body.length > 100 ? orig.body.slice(0, 100) + '…' : orig.body)
+      ? previewText(orig.body).slice(0, 100)
       : tr('chat.attachment');
     return h('div', {
       class: 'msg-reply',
@@ -1371,6 +1474,7 @@ export class ChatView extends View {
   private loadAttachmentsFor(msgId: number, container: HTMLElement): void {
     if (!this.isMessageLive(msgId)) return;
     const message = this.messageById(msgId);
+    if (message && readCard(message.body)?.kind === 'spoiler' && !this.revealed.has(msgId)) return;
     const files = this.fileCache.get(msgId);
     this.drawnFiles.set(msgId, files ? JSON.stringify(files) : NO_FILES);
     if (!files) { this.queueFiles(msgId); return; }
@@ -1430,6 +1534,7 @@ export class ChatView extends View {
     const dismiss = this.app.openModal(close => {
       const media = h('audio', { controls: true });
       const root = h('div', { class: 'modal voice-panel', role: 'dialog', 'aria-label': tr('voice.clip') }, h('h2', {}, tr('voice.clip')), media,
+        playbackSpeedButton(media),
         h('button', { class: 'btn', onClick: close }, tr('common.close')));
       void Api.loadAttachment(id).then(encoded => {
         if (closed || !this.isMessageLive(messageId)) return;
@@ -1446,12 +1551,12 @@ export class ChatView extends View {
   }
 
   private async openImageLazy(attId: number, name: string, messageId: number): Promise<void> {
-    if (!this.isMessageLive(messageId)) return;
+    if (!this.isMessageLive(messageId) || (readCard(this.messageById(messageId)!.body)?.kind === 'spoiler' && !this.revealed.has(messageId))) return;
     let url = this.imageDataCache.get(attId);
     if (!url) {
       try {
         const b64 = await Api.loadAttachment(attId);
-        if (!this.isMessageLive(messageId)) return;
+        if (!this.isMessageLive(messageId) || (readCard(this.messageById(messageId)!.body)?.kind === 'spoiler' && !this.revealed.has(messageId))) return;
         const bytes = Uint8Array.from(atob(b64), (character) => character.charCodeAt(0));
         const blob = new Blob([bytes], { type: mimeFromName(name) });
         bytes.fill(0);
@@ -1647,7 +1752,39 @@ export class ChatView extends View {
     this.store.showToast(tr('chat.ttl_default_notice'));
   }
 
-  private async send(): Promise<void> {
+  private updateRichDraft(): void {
+    this.richDraft.hidden = !this.spoilerDraft && !this.mention;
+    this.richDraft.textContent = (this.spoilerDraft ? tr('rich.spoiler') : '@' + (this.mention?.name ?? '')) + ' ×';
+  }
+
+  private richMenu() {
+    if (this.store.isConsoleMode(this.target)) return [];
+    const items = [{ label: tr('rich.spoiler'), onClick: () => {
+      this.spoilerDraft = !this.spoilerDraft; this.mention = null; this.updateRichDraft(); this.input.focus();
+    } }];
+    items.push({ label: tr('rich.followed_threads'), onClick: () =>
+      openFollowedThreads(this.app, this.store, this.target, row => this.startReply(row)) });
+    if (this.target.kind !== 'group') return items;
+    const gid = this.target.id;
+    items.push({ label: tr('rich.mention'), onClick: () => chooseMember(this.app, this.store.groupMembers.get().get(gid) ?? [], m => {
+      this.mention = m; this.spoilerDraft = false; this.updateRichDraft(); this.input.focus();
+    }) });
+    for (const kind of ['poll', 'checklist'] as const) items.push({ label: tr(kind === 'poll' ? 'rich.poll' : 'rich.checklist'),
+      onClick: () => composeCard(this.app, kind, async card => {
+        if (this.disposed || !sameTarget(this.store.selectedChat.get(), this.target)) throw new Error(tr('chat.message_unavailable'));
+        await this.store.sendMessage(this.target, cardBody(card), [], this.ttlSecs);
+      }) });
+    return items;
+  }
+
+  private draftBody(body: string): string {
+    if (this.mention && this.target.kind === 'group' && !(this.store.groupMembers.get().get(this.target.id) ?? []).some(m => m.sign_pk === this.mention!.sign_pk))
+      throw new Error(tr('chat.message_unavailable'));
+    return this.spoilerDraft ? cardBody({ kind: 'spoiler', text: body }) :
+      this.mention ? cardBody({ kind: 'mention', text: body, person: this.mention.sign_pk }) : plainBody(body);
+  }
+
+  private async send(silent = false): Promise<void> {
     const body = this.input.value.trim();
     if (!body && this.pending.length === 0) return;
     const paths = this.pending.map((f) => f.path);
@@ -1676,17 +1813,28 @@ export class ChatView extends View {
       return;
     }
     if (!this.ttlPicker.querySelector('input')?.reportValidity()) return;
-    const replyToId = this.replyTo?.id ?? null;
-    this.input.value = '';
-    this.input.style.height = 'auto';
-    this.pending = [];
-    this.replyTo = null;
-    this.renderFileChips();
-    this.renderReplyChip();
-    const ttl = this.ttlSecs;
+    const original = { text: this.input.value, files: this.pending, reply: this.replyTo, spoiler: this.spoilerDraft, mention: this.mention };
+    const epoch = this.draftEpoch;
     try {
-      await this.store.sendMessage(this.target, body, paths, ttl, replyToId);
+      const encoded = this.draftBody(body);
+      this.input.value = '';
+      this.input.style.height = 'auto';
+      this.pending = [];
+      this.replyTo = null;
+      this.spoilerDraft = false;
+      this.mention = null;
+      this.updateRichDraft(); this.renderFileChips(); this.renderReplyChip();
+      await this.store.sendMessage(this.target, encoded, paths, this.ttlSecs, original.reply?.id ?? null, silent);
     } catch (e) {
+      if (this.disposed || epoch !== this.draftEpoch) return;
+      if (!this.input.value && !this.pending.length && !this.replyTo && !this.spoilerDraft && !this.mention) {
+        this.input.value = original.text;
+        this.pending = original.files;
+        this.replyTo = original.reply;
+        this.spoilerDraft = original.spoiler;
+        this.mention = original.mention;
+        this.updateRichDraft(); this.renderFileChips(); this.renderReplyChip();
+      }
       this.store.showToast(tr('chat.send_failed', { error: errorText(e) }), true);
     }
   }

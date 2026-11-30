@@ -12,6 +12,7 @@ function isConsoleEvent(kind: number | null): boolean {
 }
 import { Api, invoke, listen, isTauri } from './api';
 import { registerBrowserFile, clearBrowserFiles } from '../features/files/browser-files';
+import { previewText, readCard, readChange } from '../features/messaging/rich-message';
 import { toastLifetime } from '../features/notifications/toast';
 import {
   isPermissionGranted,
@@ -109,6 +110,7 @@ function freshBootSteps(): BootStep[] {
 
 export class Store {
   onCallFrame?: (peer: number, frame: string, at: number) => void;
+  organizerChanged = new Signal(0);
   viewOnceChanged = new Signal<number>(0);
   view = new Signal<ViewKind>('profile-select');
   bootStage = new Signal<BootStage>('unlocking');
@@ -147,6 +149,7 @@ export class Store {
   messages = new Signal<Map<string, Message[]>>(new Map());
   historyLoadFailed = new Signal(false);
   private contentEpoch = 0;
+  private interactionReads = new Map<number, symbol>();
   private static readonly VISIBLE_MESSAGES = 2000;
   private profileEpoch = 0;
   private expiryDisplay = { reading: false, requested: false, shown: new Set<number | string>() };
@@ -446,38 +449,40 @@ export class Store {
             lightColor: '#5cff5c',
             vibration: true,
           });
+          await createChannel({ id: 'gipny_quiet_messages', name: tr('organizer.quiet_messages'),
+            importance: Importance.Low, visibility: Visibility.Private, vibration: false });
         } catch (e) { console.error('[notify-channel]', e); }
       }
     } catch { this.notifyGranted = false; }
   }
 
-  private nativeNotify(title: string, body: string): void {
+  private nativeNotify(title: string, body: string, silent = false): void {
     if (this.contentLocked) return;
     const epoch = this.profileEpoch;
     if (this.linuxDesktop) {
-      Api.notifyOs(title, body).catch((e) => {
+      Api.notifyOs(title, body, silent).catch((e) => {
         if (epoch !== this.profileEpoch || this.contentLocked) return;
         console.error('[notify-os]', e);
-        if (!this.pluginNotify(title, body)) this.inAppToastNotify(title, body);
+        if (!this.pluginNotify(title, body, silent)) this.inAppToastNotify(title, body);
       });
       return;
     }
     if (!this.notifyGranted) {
       void this.ensureNotifyPermission().then(() => {
         if (epoch !== this.profileEpoch || this.contentLocked) return;
-        if (this.notifyGranted) this.pluginNotify(title, body);
+        if (this.notifyGranted) this.pluginNotify(title, body, silent);
         else this.inAppToastNotify(title, body);
       });
       return;
     }
-    if (!this.pluginNotify(title, body)) this.inAppToastNotify(title, body);
+    if (!this.pluginNotify(title, body, silent)) this.inAppToastNotify(title, body);
   }
 
-  private pluginNotify(title: string, body: string): boolean {
+  private pluginNotify(title: string, body: string, silent = false): boolean {
     if (!this.notifyGranted) return false;
     try {
-      if (isTauri) sendNotification({ title, body, channelId: 'gipny_messages' });
-      else new Notification(title, { body });
+      if (isTauri) sendNotification({ title, body, channelId: silent ? 'gipny_quiet_messages' : 'gipny_messages', silent });
+      else new Notification(title, { body, silent });
       return true;
     } catch (e) { console.error('[notify] err', e); return false; }
   }
@@ -1001,6 +1006,9 @@ export class Store {
     this.contacts.set(contacts);
     this.reconcileConsolePanes(contacts);
     this.groups.set(groups);
+    if (contacts.some(c => c.request === 'incoming' && c.trust !== 2)) {
+      void this.loadRequestGroupMembers(groups);
+    }
     this.muted.set(new Set(mutedList));
     this.agentMode.set(agentMode);
     // Merge, never overwrite: this runs on every contact change, and a plain
@@ -1019,6 +1027,23 @@ export class Store {
     ]);
     if (epoch !== this.profileEpoch || attempt !== this.bootAttempt) return;
     this.unread.set(unread);
+  }
+
+  private async loadRequestGroupMembers(groups: Group[]): Promise<void> {
+    const epoch = this.profileEpoch;
+    const missing = groups.filter(g => !this.groupMembers.get().has(g.id));
+    if (!missing.length) return;
+    const results = await Promise.allSettled(missing.map(async ({ id }) =>
+      [id, await Api.listGroupMembers(id)] as const));
+    if (this.profileEpoch !== epoch || this.contentLocked) return;
+    const currentIds = new Set(this.groups.get().map(g => g.id));
+    const members = new Map(this.groupMembers.get());
+    for (const result of results) {
+      if (result.status !== 'fulfilled') continue;
+      const [id, list] = result.value;
+      if (currentIds.has(id) && !members.has(id)) members.set(id, list);
+    }
+    if (members.size !== this.groupMembers.get().size) this.groupMembers.set(members);
   }
 
   async toggleMute(target: ChatTarget, muted: boolean): Promise<void> {
@@ -1148,6 +1173,21 @@ export class Store {
     });
   }
 
+  async refreshInteractionParent(target: ChatTarget, id: number): Promise<void> {
+    const epoch = this.contentEpoch, key = targetKey(target);
+    if (!this.acceptsContent(target, epoch) || !this.messages.get().get(key)?.some(m => m.id === id)) return;
+    const token = Symbol();
+    this.interactionReads.set(id, token);
+    try {
+      const [row] = target.kind === 'contact' ? await Api.listMessages(target.id, 1, id + 1)
+        : await Api.listGroupMessages(target.id, 1, id + 1);
+      if (!this.acceptsContent(target, epoch) || row?.id !== id || this.interactionReads.get(id) !== token) return;
+      this.messages.update(all => new Map(all).set(key, (all.get(key) ?? []).map(m => m.id === id ? this.redactDeleted(row) : m)));
+    } finally {
+      if (this.interactionReads.get(id) === token) this.interactionReads.delete(id);
+    }
+  }
+
   async loadMoreMessages(target: ChatTarget): Promise<boolean> {
     const epoch = this.contentEpoch;
     if (!this.acceptsContent(target, epoch)) return false;
@@ -1231,15 +1271,22 @@ export class Store {
     paths: string[] = [],
     ttlSecs: number | null = DEFAULT_TTL_SECS,
     replyTo: number | null = null,
+    silent = false,
   ): Promise<void> {
+    const epoch = this.contentEpoch;
     // The send button supplies the gesture browsers require for permission.
     if (!isTauri) void this.ensureNotifyPermission(true);
     if (target.kind === 'contact') {
-      await Api.sendMessagePaths(target.id, body, paths, ttlSecs, replyTo);
+      await Api.sendMessagePaths(target.id, body, paths, ttlSecs, replyTo, silent);
     } else {
-      await Api.sendGroupMessagePaths(target.id, body, paths, ttlSecs, replyTo);
+      await Api.sendGroupMessagePaths(target.id, body, paths, ttlSecs, replyTo, silent);
     }
-    await this.loadMessages(target);
+    // The core already committed the outgoing letter. A history read failure
+    // must not offer to resend the same poll, reaction or message.
+    if (!this.acceptsContent(target, epoch)) return;
+    await this.loadMessages(target).catch(() => {
+      if (this.acceptsContent(target, epoch)) this.historyLoadFailed.set(true);
+    });
   }
 
   async editMessage(target: ChatTarget, messageId: number, newBody: string): Promise<void> {
@@ -1475,6 +1522,16 @@ export class Store {
       else this.showToast(`${title} · ${tr('chat.view_once')}`);
       return;
     }
+    if ('ScheduledQueued' in e) {
+      const { contact_id, group_id } = e.ScheduledQueued;
+      const target: ChatTarget | null = group_id ? { kind: 'group', id: group_id } : contact_id != null ? { kind: 'contact', id: contact_id } : null;
+      this.organizerChanged.set(this.organizerChanged.get() + 1);
+      if (target) {
+        this.bumpChatOrder(target, Date.now());
+        if (sameTarget(this.selectedChat.get(), target)) void this.loadMessages(target).catch(() => {});
+      }
+      return;
+    }
     if ('MessageDeliveryExpired' in e) { void this.showDeliveryExpiryNotices(); return; }
     if ('IncomingMessage' in e) {
       const m = e.IncomingMessage;
@@ -1483,6 +1540,10 @@ export class Store {
         : m.contact_id != null ? { kind: 'contact', id: m.contact_id } : null;
       if (!target) return;
       const key = targetKey(target);
+      if (readChange(m.body)) {
+        if (m.reply_to && sameTarget(this.selectedChat.get(), target)) void this.refreshInteractionParent(target, m.reply_to).catch(() => {});
+        return;
+      }
       this.bumpChatOrder(target, m.sent_at);
       // Presence comes from `PeerSeen`, which carries when the letter was
       // written. Stamping `Date.now()` here lit up every contact whose mail
@@ -1518,10 +1579,26 @@ export class Store {
             ?? this.contacts.get().find((c) => c.sign_pk === m.sender_sign_pk)?.name
             ?? tr('chat.someone'))
           : label;
-        const preview = m.body.length > 60 ? m.body.slice(0, 60) + '…' : m.body;
+        const preview = previewText(m.body).slice(0, 60);
         const prefix = target.kind === 'group' ? `[${label}] ${senderName}` : label;
-        this.nativeNotify(prefix, preview);
-        this.playNotify(m.notify_sound ?? null);
+        const silent = m.notify_sound === 'silent';
+        const notify = () => { this.nativeNotify(prefix, preview, silent); if (!silent) this.playNotify(m.notify_sound ?? null); };
+        if (target.kind === 'group') {
+          const epoch = this.profileEpoch;
+          const card = readCard(m.body);
+          const addressed = m.reply_to_me || (card?.kind === 'mention' && card.person === this.identity.get()?.card.sign_pk);
+          void Api.getChatPrefs().then(async prefs => {
+            if (epoch !== this.profileEpoch || this.contentLocked) return;
+            if (prefs.mentionsOnly?.[target.id] && !addressed) {
+              const watches = prefs.followedThreads ?? {};
+              if (!m.reply_to || !Object.keys(watches).some(k => k.startsWith(key + '/'))) return;
+              const [root] = await Api.messageThread(m.message_id, 0, 1);
+              if (!root || !watches[key + '/' + root.id]) return;
+            }
+            if (epoch === this.profileEpoch && !this.contentLocked && !this.muted.get().has(key) &&
+              !(sameTarget(this.selectedChat.get(), target) && this.windowVisible)) notify();
+          }).catch(() => {});
+        } else notify();
       }
     } else if ('PeerEvent' in e) {
       // Only the open chat holds message rows; another chat reloads them.
@@ -1740,9 +1817,11 @@ export class Store {
       this.bumpChatOrder(target, Date.now());
       this.loadMessages(target).catch(() => {});
     } else if ('GroupUpdated' in e) {
+      const epoch = this.profileEpoch;
       this.refreshGroups();
       const gid = e.GroupUpdated.group_id;
       Api.listGroupMembers(gid).then((members) => {
+        if (this.profileEpoch !== epoch || this.contentLocked) return;
         this.groupMembers.update((m) => { const n = new Map(m); n.set(gid, members); return n; });
       }).catch(() => {});
     } else if ('PeerSeen' in e) {

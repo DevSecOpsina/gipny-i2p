@@ -156,11 +156,16 @@ fn router_settings_match(
     have == want
 }
 
+pub(crate) enum BootCredential<'a> {
+    Password { pass: &'a str, enroll_pin: Option<&'a str> },
+    Pin(&'a str),
+}
+
 pub(crate) async fn boot(
     ctx: &State<'_, AppCtx>,
     app: AppHandle,
     vault: Arc<Vault>,
-    pass: &str,
+    credential: BootCredential<'_>,
     profile: &str,
     dir: &std::path::Path,
 ) -> Result<Option<String>, String> {
@@ -185,9 +190,11 @@ pub(crate) async fn boot(
     boot_status(&app, "vault", "active", "unlocking the vault (argon2id)");
     // Argon2id with 256 MiB takes a second or three on a desktop and longer on
     // a tired laptop, at 100% of a core. Saying so beats a frozen button.
-    let outcome = unlock_profile_vault(ctx, profile, dir, &vault, pass)
-        .await
-        .map_err(|e| {
+    let outcome = match credential {
+        BootCredential::Password { pass, .. } => unlock_profile_vault(ctx, profile, dir, &vault, pass).await,
+        BootCredential::Pin(pin) => vault.unlock_quick_pin(crate::boot_session::id(), pin)
+            .map(UnlockOutcome::Primary).map_err(err),
+    }.map_err(|e| {
             boot_status(&app, "vault", "failed", format!("{e}"));
             e
         })?;
@@ -221,6 +228,13 @@ pub(crate) async fn boot(
             return Err(msg);
         }
     };
+    if db_name == "decoy.db" {
+        vault.clear_pin_ticket().map_err(err)?;
+    } else if let BootCredential::Password { enroll_pin, .. } = credential {
+        let result = vault.arm_quick_pin(&mk, crate::boot_session::id(), enroll_pin);
+        if enroll_pin.is_some() { result.map_err(err)?; }
+        else if result.is_err() { vault.clear_pin_ticket().map_err(err)?; }
+    }
     boot_status(&app, "vault", "done", format!("profile opened ({db_name})"));
     resolve_bundled_router(&app);
     // Router knobs are per profile and read once, here: i2pd takes them on its

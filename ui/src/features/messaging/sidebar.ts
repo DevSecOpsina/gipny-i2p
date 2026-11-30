@@ -12,6 +12,8 @@ import { IdentityModal } from '../identity/identity';
 import { SettingsModal } from '../settings/settings';
 import { AboutModal } from '../settings/about';
 import { SearchModal } from './search';
+import { organizerPanel, reminderBanner } from './organizer';
+import { broadcastModal } from './broadcast';
 import { icon } from '../../app/icons';
 import { loadAvatarChoices, onAvatarsChanged } from '../identity/avatars';
 import { getLocale } from '../localization/i18n';
@@ -44,6 +46,7 @@ export class Sidebar extends View {
   el: HTMLElement;
   private listEl: HTMLElement;
   private filter = '';
+  private unreadOnly = false;
   private folders: ContactFolder[] = [];
   private folded = loadFolded();
 
@@ -69,6 +72,10 @@ export class Sidebar extends View {
       const r = newBtn.getBoundingClientRect();
       ContextMenu.open(r.left, r.bottom + 4, [
         { label: tr('sidebar.new_contact'), onClick: () => this.addContact() },
+        ...([['notebook','organizer.notebook'],['scheduled','organizer.scheduled'],['reminder','organizer.reminders']] as const).map(([section,label]) => ({
+          label: tr(label), onClick: () => this.app.openModal(close => organizerPanel(this.store,section,close)),
+        })),
+        { label: tr('organizer.broadcast'), onClick: () => this.app.openModal(close => broadcastModal(this.store, close)) },
         { label: tr('sidebar.new_group'), onClick: () => this.newGroup() },
         { label: tr('sidebar.new_folder'), onClick: () => void this.newFolder() },
       ]);
@@ -117,6 +124,14 @@ export class Sidebar extends View {
     const search = h('input', { class: 'sidebar-search', type: 'search', placeholder: tr('sidebar.search_placeholder'), 'aria-label': tr('sidebar.search_placeholder') });
     search.addEventListener('input', () => { this.filter = search.value.trim().toLowerCase(); this.renderList(); });
 
+    const unreadFilter = h('button', { class: 'btn btn-sm btn-ghost', type: 'button', 'aria-pressed': 'false',
+      onClick: () => {
+        this.unreadOnly = !this.unreadOnly;
+        unreadFilter.setAttribute('aria-pressed', String(this.unreadOnly));
+        this.renderList();
+      } }, tr('organizer.unread'));
+    const reminders = reminderBanner(store);
+    this.subs.push(reminders.dispose);
     this.el = h('nav', { class: 'sidebar', 'aria-label': tr('forward.contacts') },
       h('div', { class: 'sidebar-header' },
         me,
@@ -126,8 +141,9 @@ export class Sidebar extends View {
           h('button', { class: 'icon-btn', title: tr('sidebar.settings'), onClick: () => this.settings() }, icon('settings')),
         ),
       ),
-      h('div', { class: 'sidebar-search-wrap' }, search),
+      h('div', { class: 'sidebar-search-wrap' }, search, unreadFilter),
       phone,
+      reminders.el,
       this.listEl,
       h('button', { type: 'button', class: 'bugtracker-contact', onClick: () => this.openBugtracker() },
         h('span', { class: 'bugtracker-icon', 'aria-hidden': 'true' }, '🐛'),
@@ -143,12 +159,15 @@ export class Sidebar extends View {
     );
     this.sub(store.contacts, () => this.renderList());
     this.sub(store.groups, () => this.renderList(), false);
+    this.sub(store.groupMembers, () => {
+      if (store.contacts.get().some(c => c.request === 'incoming' && c.trust !== 2)) this.renderList();
+    }, false);
     this.sub(store.selectedChat, () => this.renderList(), false);
     this.sub(store.peerOnline, () => this.renderList(), false);
     this.sub(store.unread, () => this.renderList(), false);
     void Api.getContactFolders().then((f) => { this.folders = f; this.renderList(); });
     this.subs.push(onAvatarsChanged(() => { renderMe(); this.renderList(); }));
-    void loadAvatarChoices();
+    this.subs.push(loadAvatarChoices());
   }
 
   // ── list ────────────────────────────────────────────────────────────────
@@ -168,6 +187,17 @@ export class Sidebar extends View {
     this.listEl.replaceChildren();
     const contacts = this.store.contacts.get();
     const groups = this.store.groups.get().filter((g) => this.matches(g.name));
+
+    if (this.unreadOnly) {
+      const unread = this.store.unread.get();
+      for (const g of groups) if (unread.get('group:' + g.id)) this.listEl.append(this.groupRow(g));
+      for (const c of contacts) {
+        if (c.request !== 'incoming' && this.matches(c.name) && unread.get('contact:' + c.id)) this.listEl.append(this.contactRow(c));
+      }
+      if (!this.listEl.childElementCount) this.listEl.append(h('div', { class: 'list-empty', role: 'status' }, tr('sidebar.nothing_found')));
+      if (focusKey) this.focusItem(focusKey);
+      return;
+    }
 
     if (groups.length > 0) {
       this.section('groups', tr('forward.groups'), groups.length, groups.map((g) => this.groupRow(g)));
@@ -305,6 +335,10 @@ export class Sidebar extends View {
   }
 
   private requestRow(c: Contact): HTMLElement {
+    const members = this.store.groupMembers.get();
+    const groups = this.store.groups.get()
+      .filter(g => members.get(g.id)?.some(member => !member.is_self && member.sign_pk === c.sign_pk))
+      .map(g => g.name);
     const act = (op: () => Promise<void>, done: string) => (ev: Event) => {
       ev.stopPropagation();
       op().then(() => {
@@ -317,6 +351,8 @@ export class Sidebar extends View {
       h('div', { class: 'contact-info' },
         h('div', { class: 'contact-name' }, c.name),
         h('div', { class: 'contact-sub' }, tr('sidebar.wants_to_add_you_as_a_contact')),
+        groups.length > 0 && h('div', { class: 'contact-sub request-groups' },
+          tr('sidebar.groups_in_common', { groups: groups.join(', ') })),
         h('div', { class: 'request-actions' },
           h('button', { class: 'btn btn-sm', 'data-list-key': 'accept-' + c.id, onClick: act(() => Api.acceptContactRequest(c.id), tr('sidebar.added', { p0: (c.name) })) }, tr('sidebar.accept')),
           h('button', { class: 'btn btn-sm btn-ghost', 'data-list-key': 'decline-' + c.id, onClick: act(() => Api.declineContactRequest(c.id), tr('sidebar.request_declined')) }, tr('sidebar.decline')),
@@ -331,6 +367,16 @@ export class Sidebar extends View {
 
   private chatMenu(target: ChatTarget, pinned: boolean): MenuItem[] {
     return [{
+      label: tr('organizer.mark_unread'), onClick: async () => {
+        const version = this.store.contentVersion;
+        try {
+          await Api.markUnread(target.kind === 'contact' ? target.id : null, target.kind === 'group' ? target.id : null);
+          if (this.store.contentVersion !== version) return;
+          const key = targetKey(target);
+          this.store.unread.update(m => new Map(m).set(key, Math.max(1, m.get(key) ?? 0)));
+        } catch (error) { this.store.showToast(errorText(error), true); }
+      },
+    }, {
       label: pinned ? tr('chat.unpin') : tr('sidebar.pin_to_top'),
       onClick: () => {
         const op = pinned ? this.store.unpinChat(target) : this.store.pinChat(target);

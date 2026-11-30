@@ -107,6 +107,21 @@ pub(crate) async fn list_messages(
 }
 
 #[tauri::command]
+pub(crate) async fn message_thread(
+    message_id: i64,
+    after_id: i64,
+    limit: i64,
+    ctx: State<'_, AppCtx>,
+) -> Result<Vec<MessageDto>, String> {
+    let core = core_of(&ctx).await?;
+    let db = core.db();
+    let mut rows: Vec<_> = db.message_thread(message_id, after_id, limit)
+        .map_err(err)?.into_iter().map(MessageDto::from).collect();
+    attach_extras(db, &mut rows)?;
+    Ok(rows)
+}
+
+#[tauri::command]
 pub(crate) async fn message_position(
     contact_id: Option<i64>,
     group_id: Option<String>,
@@ -135,8 +150,9 @@ pub(crate) async fn unread_count(contact_id: i64, ctx: State<'_, AppCtx>) -> Res
 }
 
 #[tauri::command]
-pub(crate) async fn mark_read(contact_id: i64, ctx: State<'_, AppCtx>) -> Result<(), String> {
-    core_of(&ctx).await?.db().mark_read(contact_id).map_err(err)
+pub(crate) async fn mark_read(contact_id: i64, unread: Option<bool>, ctx: State<'_, AppCtx>) -> Result<(), String> {
+    let core = core_of(&ctx).await?;
+    if unread == Some(true) { core.db().mark_unread(contact_id) } else { core.db().mark_read(contact_id) }.map_err(err)
 }
 
 #[tauri::command]
@@ -209,12 +225,12 @@ pub(crate) async fn forward_message(
         });
     }
     if let Some(cid) = contact_id {
-        core.send_message(cid, src.body, pending, lifetime, None)
+        core.send_message(cid, src.body, pending, lifetime, None, false)
             .await
             .map_err(err)
     } else if let Some(gid_hex) = group_id {
         let gid = parse_group_id(&gid_hex)?;
-        core.send_to_group(&gid, src.body, pending, lifetime, None)
+        core.send_to_group(&gid, src.body, pending, lifetime, None, false)
             .await
             .map_err(err)
     } else {
@@ -229,6 +245,7 @@ pub(crate) async fn send_message(
     attachments: Vec<serde_json::Value>,
     ttl_secs: Option<u64>,
     reply_to: Option<i64>,
+    silent: Option<bool>,
     ctx: State<'_, AppCtx>,
 ) -> Result<i64, String> {
     let mut pending = Vec::with_capacity(attachments.len());
@@ -252,7 +269,7 @@ pub(crate) async fn send_message(
     let ttl = ttl_secs.map(std::time::Duration::from_secs);
     core_of(&ctx)
         .await?
-        .send_message(contact_id, body, pending, ttl, reply_to)
+        .send_message(contact_id, body, pending, ttl, reply_to, silent.unwrap_or(false))
         .await
         .map_err(err)
 }
@@ -264,13 +281,14 @@ pub(crate) async fn send_message_paths(
     paths: Vec<String>,
     ttl_secs: Option<u64>,
     reply_to: Option<i64>,
+    silent: Option<bool>,
     ctx: State<'_, AppCtx>,
 ) -> Result<i64, String> {
     let core = core_of(&ctx).await?;
     let ttl = ttl_secs.map(std::time::Duration::from_secs);
     if paths.is_empty() {
         return core
-            .send_message(contact_id, body, vec![], ttl, reply_to)
+            .send_message(contact_id, body, vec![], ttl, reply_to, silent.unwrap_or(false))
             .await
             .map_err(err);
     }
@@ -278,10 +296,12 @@ pub(crate) async fn send_message_paths(
     let mut last_id = 0;
     for (i, p) in paths.iter().enumerate() {
         let pa = read_one_attachment(p, sanitize)?;
-        let msg_body = if i == 0 { body.clone() } else { String::new() };
+        let msg_body = if i == 0 { body.clone() } else if body.starts_with(r#"GIPNY/1 {"kind":"spoiler","#) {
+            r#"GIPNY/1 {"kind":"spoiler","text":""}"#.to_owned()
+        } else { String::new() };
         let rt = if i == 0 { reply_to } else { None };
         last_id = core
-            .send_message(contact_id, msg_body, vec![pa], ttl, rt)
+            .send_message(contact_id, msg_body, vec![pa], ttl, rt, silent.unwrap_or(false))
             .await
             .map_err(err)?;
     }

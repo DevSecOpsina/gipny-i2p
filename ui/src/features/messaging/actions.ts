@@ -1,3 +1,4 @@
+import { previewText, readCard } from './rich-message';
 import { t as tr } from '../localization/i18n';
 import { Api, PEER_EVENT } from '../../app/api';
 import type { Message } from '../../app/api';
@@ -119,6 +120,7 @@ export function messageMenuItems(
   onReply: () => void,
   onForward: () => void,
   onDelete?: () => void,
+  revealed = false,
 ): MenuItem[] {
   if (m.deleted_at != null) return [];
   const pinnedList = store.pinned.get().get(targetKey(target)) ?? [];
@@ -136,7 +138,8 @@ export function messageMenuItems(
     },
   });
 
-  if (m.outgoing) {
+  const card = readCard(m.body);
+  if (m.outgoing && (!card || 'text' in card)) {
     items.push({ label: tr('actions.change'), onClick: onEdit });
   }
 
@@ -144,7 +147,7 @@ export function messageMenuItems(
     items.push({
       label: tr('common.copy'),
       onClick: () => {
-        navigator.clipboard.writeText(m.body).then(() => {
+        navigator.clipboard.writeText(card?.kind === 'spoiler' && revealed ? card.text : previewText(m.body)).then(() => {
           // The contact learns their text was copied; our own needs no report.
           if (target.kind === 'contact' && !m.outgoing) void Api.reportPeerEvent(m.id, PEER_EVENT.copied).catch(() => {});
         }).catch(() => store.showToast(tr('actions.copy_failed'), true));
@@ -223,7 +226,7 @@ export class PinnedBanner {
   }
 
   private renderItem(m: Message): HTMLElement {
-    const preview = m.body.length > 100 ? m.body.slice(0, 100) + '…' : (m.body || tr('chat.attachment'));
+    const preview = previewText(m.body).slice(0, 100) || tr('chat.attachment');
     return h('div', { class: 'pin-item' },
       h('button', { type: 'button', class: 'pin-item-body', title: preview,
         onClick: () => this.store.requestScrollTo(this.target, m.id) }, preview),

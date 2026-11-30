@@ -235,8 +235,8 @@ def create_ui(cdp, profile, password):
     # Exercise all shipped wizard steps and the Store/API adapter. `profile`
     # is already its own slug, matching the on-device name derived by the UI.
     wait_for(lambda: creation_step(cdp, 1), 30, 'profile name step')
-    values = json.dumps({'create-name': profile, 'create-password': password, 'create-confirm': password})
-    for step, fields in [(1, ['create-name']), (2, ['create-password', 'create-confirm']), (3, [])]:
+    values = json.dumps({'create-name': profile, 'create-password': password, 'create-confirm': password, 'create-pin': '804063', 'create-pin-confirm': '804063'})
+    for step, fields in [(1, ['create-name']), (2, ['create-password', 'create-confirm']), (3, ['create-pin', 'create-pin-confirm'])]:
         if not creation_step(cdp, step):
             raise RuntimeError(f'Profile creation step {step} is not visible')
         evaluate(cdp, f'''(() => {{

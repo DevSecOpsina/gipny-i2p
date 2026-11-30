@@ -53,6 +53,7 @@ export function detectParticipantLayouts(participants: readonly (ParticipantLang
     // a Russian hint. A mixed-script conversation can enable both layouts.
     if (/[ієїґ]/i.test(text)) found.add('uk');
     if (/[ыъэё]/i.test(text) || (/[а-я]/i.test(text) && !/[ієїґ]/i.test(text) && !ukrainian)) found.add('ru');
+    if (/[ñ¿¡]/i.test(text)) found.add('es');
     if (/[äöüß]/i.test(text)) found.add('de');
     if (/[ăâđêôơưàáãèéìíòóõùúý\u1EA0-\u1EF9]/i.test(text)) found.add('vi');
     if (/[\u1780-\u17FF]/.test(text)) found.add('km');

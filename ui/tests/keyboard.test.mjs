@@ -795,11 +795,12 @@ test('review follow-ups: field rules, passwords, flags, repeat and focus inside 
   setOskMode('auto'); resetOskActive();
 });
 
-test('participant scripts and metadata produce canonical layouts, including all eight languages', () => {
+test('participant scripts and metadata produce canonical layouts, including all supported languages', () => {
   assert.deepEqual(ui.detectParticipantLayouts([
-    { name: 'Ірина', lang: 'uk-UA' }, { name: 'Jörg' }, { name: 'សុខ' }, { language: ['en-GB', 'zh-CN'] },
+    { name: 'Ірина', lang: 'uk-UA' }, { name: 'Jörg' }, { name: 'សុខ' }, { language: ['en-GB', 'zh-CN', 'es-MX'] },
   ], ['Tiếng Việt', 'नमस्ते', 'Русский']), LAYOUT_IDS);
   assert.deepEqual(ui.detectParticipantLayouts([{ name: 'Олена', language: 'uk' }]), ['uk']);
+  assert.deepEqual(ui.detectParticipantLayouts(['Iñaki']), ['es']);
   assert.deepEqual(ui.detectParticipantLayouts(['Hà', 'Tú', 'Lý']), ['vi']);
   assert.deepEqual(ui.detectParticipantLayouts(['їєґ', 'Привет', '你好', 'VIỆT']), ['ru', 'uk', 'vi', 'zh']);
   ui.setChatLayouts(['hi', 'xx', 'de', 'hi']);

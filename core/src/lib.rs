@@ -1,3 +1,4 @@
+mod boot_session;
 mod backup;
 mod commands;
 pub mod core;
@@ -137,6 +138,8 @@ pub fn run() {
             commands::contacts::add_contact,
             commands::contacts::list_contacts,
             commands::contacts::get_contact,
+            commands::contacts::get_contact_note,
+            commands::contacts::save_contact_note,
             commands::contacts::update_contact,
             commands::contacts::delete_contact,
             commands::contacts::accept_contact_request,
@@ -147,7 +150,15 @@ pub fn run() {
             commands::agent::set_agent_mode,
             commands::agent::send_console_command,
             commands::agent::send_agent_off,
+            commands::messages::message_thread,
             commands::messages::list_messages,
+            commands::organizer::save_personal_note,
+            commands::organizer::read_personal_file,
+            commands::organizer::export_personal_file,
+            commands::organizer::list_personal_items,
+            commands::organizer::remove_personal_item,
+            commands::organizer::save_message_reference,
+            commands::organizer::schedule_text,
             commands::messages::list_delivery_expiry_notices,
             commands::messages::acknowledge_delivery_expiry_notices,
             commands::messages::message_position,

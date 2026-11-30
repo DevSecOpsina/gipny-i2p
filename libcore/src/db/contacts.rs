@@ -71,6 +71,43 @@ impl Db {
         })
     }
 
+    /// Local profile metadata, deliberately omitted from Contact and identity cards.
+    pub fn contact_note(&self, id: i64, sign: &[u8]) -> Result<String> {
+        self.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COALESCE(private_note, '') FROM contacts WHERE id=?1 AND identity_sign=?2",
+                params![id, sign],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
+    pub fn contact_notes_for_backup(&self) -> Result<Vec<(Vec<u8>, String)>> {
+        self.with_conn(|c| {
+            c.prepare("SELECT identity_dh, private_note FROM contacts WHERE private_note IS NOT NULL")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect_rows()
+        })
+    }
+
+    pub fn save_contact_note(
+        &self,
+        id: i64,
+        sign: &[u8],
+        expected: &str,
+        note: &str,
+    ) -> Result<bool> {
+        if note.len() > 16 * 1024 {
+            return Err(DbError::TooLarge);
+        }
+        self.with_conn(|c| {
+            Ok(c.execute(
+                "UPDATE contacts SET private_note=NULLIF(?4, '') WHERE id=?1 AND identity_sign=?2 AND COALESCE(private_note, '')=?3",
+                params![id, sign, expected, note],
+            )? == 1)
+        })
+    }
+
     pub fn set_contact_relay(&self, id: i64, relay: Option<&str>) -> Result<()> {
         let relay = relay.map(str::trim).filter(|r| !r.is_empty());
         self.with_tx(|tx| set_direct_relay(tx, id, relay))
@@ -314,6 +351,25 @@ mod dht_route_tests {
         let current = db.get_contact(id).unwrap().unwrap();
         assert!(!db.apply_dht_contact_relay(&current, "delayed", 1).unwrap());
         assert_eq!(db.contact_relay(id).unwrap().as_deref(), Some("direct"));
+    }
+
+    #[test]
+    fn private_note_survives_reopen_rejects_conflicts_and_dies_with_its_contact() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("contacts.db");
+        let db = Db::open_plain(&path).unwrap();
+        let sign = [1; 32];
+        let id = db.add_contact(&sign, &[2; 32], "", "Alice", None).unwrap();
+        assert!(db.save_contact_note(id, &sign, "", "local").unwrap());
+        assert!(!db.save_contact_note(id, &sign, "", "stale").unwrap());
+        assert!(!db.save_contact_note(id, &[3; 32], "local", "").unwrap());
+        drop(db);
+        let db = Db::open_plain(&path).unwrap();
+        assert_eq!(db.contact_note(id, &sign).unwrap(), "local");
+        db.delete_contact(id).unwrap();
+        let new_id = db.add_contact(&sign, &[2; 32], "", "Alice", None).unwrap();
+        assert_eq!(db.contact_note(new_id, &sign).unwrap(), "");
+        assert!(db.contact_note(id, &sign).is_err());
     }
 
     #[test]

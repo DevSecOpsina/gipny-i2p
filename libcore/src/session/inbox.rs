@@ -585,7 +585,7 @@ impl SessionManager {
                     .buttons
                     .as_ref()
                     .and_then(|b| bincode::serialize(b).ok());
-                self.db.update_message_body(local_id, &payload.body)?;
+                if !self.db.try_update_message_body(local_id, &payload.body)? { return Ok(()); }
                 if let Some(b) = buttons_bytes {
                     self.db.set_setting(&format!("buttons_{}", local_id), &b)?;
                 } else {

@@ -15,6 +15,10 @@ export class AuthUnlock extends View {
   private biometricBtn: HTMLButtonElement;
   private openBtn: HTMLButtonElement;
   private passkeyBtn: HTMLButtonElement | null;
+  private method: 'password' | 'pin' | 'passkey' = 'password';
+  private passLabel: HTMLLabelElement;
+  private passField: HTMLElement;
+  private passwordFallback: HTMLButtonElement;
   private optionsReady = false;
   private optionsRequest: Promise<void> | null = null;
   private unlocking = false;
@@ -41,7 +45,12 @@ export class AuthUnlock extends View {
     this.passkeyBtn = usesBrowserCore() ? h('button', { class: 'btn btn-ghost btn-block', type: 'button', disabled: true,
       onClick: () => void this.unlock('passkey') }, tr('browser.unlock_passkey')) : null;
     this.openBtn = h('button', { class: 'btn', style: { flex: '1' }, type: 'button', disabled: true,
-      onClick: () => void this.unlock('password') }, tr('auth.open_btn'));
+      onClick: () => void this.unlock(this.method) }, tr('auth.open_btn'));
+    this.passLabel = h('label', { for: 'unlock-password' }, tr('auth.passphrase'));
+    this.passField = h('div', { class: 'field' }, this.passLabel, this.passI);
+    this.passwordFallback = h('button', { class: 'btn btn-ghost btn-block hidden', type: 'button', onClick: () => {
+      this.showMethod('password'); this.passI.focus();
+    } }, tr('auth.passphrase'));
     const othersBtn = h('button', {
       class: 'btn btn-ghost btn-block auth-other-profiles', type: 'button',
       onClick: () => { if (!this.unlocking) void store.cancelToProfileSelect(); },
@@ -51,12 +60,12 @@ export class AuthUnlock extends View {
         authHeader(),
         h('div', { class: 'auth-title' }, profile),
         h('div', { class: 'auth-sub' }, tr('auth.unlock_sub')),
-        h('div', { class: 'field' }, h('label', { for: 'unlock-password' }, tr('auth.passphrase')), this.passI),
+        this.passField,
         this.totpField,
         this.err,
         this.net,
         this.biometricBtn,
-        this.passkeyBtn,
+        this.passkeyBtn, this.passwordFallback,
         h('div', { class: 'row auth-actions' }, this.openBtn),
         othersBtn,
       ),
@@ -72,9 +81,21 @@ export class AuthUnlock extends View {
       this.net.className = 'auth-net' + (s === 'ready' ? ' ok' : '');
     });
     for (const input of [this.passI, this.totpI]) input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); void this.unlock('password'); }
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); void this.unlock(this.method); }
     });
     void this.loadOptions().catch(() => {});
+  }
+
+  private showMethod(method: 'password' | 'pin' | 'passkey'): void {
+    this.method = method;
+    this.passField.classList.toggle('hidden', method === 'passkey');
+    this.passwordFallback.classList.toggle('hidden', method === 'password');
+    this.passI.value = '';
+    this.passI.inputMode = method === 'pin' ? 'numeric' : 'text';
+    this.passI.autocomplete = method === 'pin' ? 'off' : 'current-password';
+    this.passI.placeholder = this.passLabel.textContent = tr(method === 'pin' ? 'auth.quick_pin' : 'auth.passphrase');
+    this.openBtn.textContent = tr(method === 'passkey' ? 'browser.unlock_passkey' : 'auth.open_btn');
+    if (method === 'passkey') this.openBtn.focus();
   }
 
   private loadOptions(): Promise<void> {
@@ -87,6 +108,9 @@ export class AuthUnlock extends View {
       this.totpField.classList.toggle('hidden', !this.totpRequired);
       this.totpI.required = this.totpRequired;
       this.biometricBtn.classList.toggle('hidden', !this.biometricAvailable);
+      const method = status?.pin_available ? 'pin' : status?.passkey_available ? 'passkey' : 'password';
+      if (method !== this.method) this.showMethod(method);
+      this.passkeyBtn?.classList.toggle('hidden', !status?.passkey_available || method === 'passkey');
       this.optionsReady = true;
     }).catch((error) => {
       if (!this.disposed) this.err.textContent = tr('auth.security_status_failed');
@@ -104,7 +128,7 @@ export class AuthUnlock extends View {
     if (this.passkeyBtn) this.passkeyBtn.disabled = value;
   }
 
-  private async unlock(method: 'password' | 'biometric' | 'passkey'): Promise<void> {
+  private async unlock(method: 'password' | 'pin' | 'biometric' | 'passkey'): Promise<void> {
     if (this.unlocking || this.disposed) return;
     this.unlocking = true; this.setBusy(true); this.err.textContent = '';
     const profile = this.store.currentProfile.get();
@@ -114,6 +138,7 @@ export class AuthUnlock extends View {
       if (this.disposed || this.store.currentProfile.get() !== profile) return;
       const pass = this.passI.value;
       const code = this.totpRequired ? this.totpI.value.trim() : undefined;
+      if (method === 'pin' && !/^[0-9]{6,12}$/.test(pass)) { this.err.textContent = tr('auth.pin_hint'); return; }
       if (method === 'password' && !pass) { this.err.textContent = tr('auth.pass_required'); return; }
       if (this.totpRequired && !/^[0-9]{6}$/.test(code ?? '')) {
         this.err.textContent = tr('auth.totp_required'); this.totpI.focus(); return;
@@ -122,6 +147,7 @@ export class AuthUnlock extends View {
       await this.store.beginBoot(profile);
       if (!this.store.isBooting(profile)) return;
       const warning = method === 'password' ? await Api.vaultUnlock(profile, pass, code)
+        : method === 'pin' ? await Api.vaultUnlock(profile, pass, code, true)
         : method === 'biometric' ? await Api.vaultUnlockBiometric(profile, code)
         : await new Promise<null>((resolve, reject) => window.dispatchEvent(new CustomEvent('gipny-unlock-passkey', {
           detail: { profile, totpCode: code, done: (error?: unknown) => error ? reject(error) : resolve(null) },
