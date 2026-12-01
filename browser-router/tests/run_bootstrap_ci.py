@@ -74,15 +74,23 @@ class Cdp:
 
     # The router runs as WASM on the page's main thread, so a tunnel build or a
     # large synchronous step can hold Runtime.evaluate past a short socket
-    # timeout. A late reply is still valid; the callers bound the total wait.
+    # timeout. A late reply is still valid: once the request is sent, keep
+    # waiting for its id until the total call budget is spent.
     RECEIVE_TIMEOUT = 60
+    CALL_TIMEOUT = 600
 
     def call(self, method, **params):
         self.sequence += 1
         request_id = self.sequence
         self.socket.send(json.dumps(dict(id=request_id, method=method, params=params)))
+        deadline = time.monotonic() + self.CALL_TIMEOUT
         while True:
-            result = json.loads(self.socket.recv(timeout=self.RECEIVE_TIMEOUT))
+            try:
+                result = json.loads(self.socket.recv(timeout=self.RECEIVE_TIMEOUT))
+            except TimeoutError:
+                if time.monotonic() >= deadline:
+                    raise
+                continue
             if result.get('id') == request_id:
                 if 'error' in result:
                     raise RuntimeError(f'CDP method failed: {method}')
