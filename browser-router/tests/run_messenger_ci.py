@@ -581,11 +581,13 @@ def main():
             receipt['assertions'].append('password rotation mirrored across OPFS slots; old password rejected; identity and destination restored after page/worker restart')
             wait_for(lambda: ready(alice), STARTUP_WAIT, 'restored client destination')
             print('MESSENGER_PROGRESS restored client destination ready', flush=True)
-            end = time.monotonic() + 300
-            recovery['destination_ready'] = {'alice': recovery_metrics(alice), 'bob': recovery_metrics(bob)}
             # Alice's new router publishes new tunnels; Bob's copy of her old
             # lease set fails first (dead streams, CANT_REACH_PEER) and his
-            # retries back off up to 60 s between attempts.
+            # retries back off up to 60 s between attempts. That is the same
+            # two-attempt bound as every other live recipient wait, so budget
+            # the full RECEIPT_WAIT instead of a flat 300 s.
+            end = time.monotonic() + RECEIPT_WAIT
+            recovery['destination_ready'] = {'alice': recovery_metrics(alice), 'bob': recovery_metrics(bob)}
             try:
                 wait_for(lambda: any(row['body'] == 'durable offline outbox' for row in rpc(alice, 'list_messages', contactId=alice_contact)), end - time.monotonic(), 'offline outbox recovered recipient')
             finally:
