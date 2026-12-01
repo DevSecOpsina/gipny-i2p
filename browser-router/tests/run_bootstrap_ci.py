@@ -72,12 +72,17 @@ class Cdp:
         self.socket = socket
         self.sequence = 0
 
+    # The router runs as WASM on the page's main thread, so a tunnel build or a
+    # large synchronous step can hold Runtime.evaluate past a short socket
+    # timeout. A late reply is still valid; the callers bound the total wait.
+    RECEIVE_TIMEOUT = 60
+
     def call(self, method, **params):
         self.sequence += 1
         request_id = self.sequence
         self.socket.send(json.dumps(dict(id=request_id, method=method, params=params)))
         while True:
-            result = json.loads(self.socket.recv(timeout=30))
+            result = json.loads(self.socket.recv(timeout=self.RECEIVE_TIMEOUT))
             if result.get('id') == request_id:
                 if 'error' in result:
                     raise RuntimeError(f'CDP method failed: {method}')
@@ -147,10 +152,17 @@ def profile(root, output, snapshot, candidates, name, cpu_rate):
                         deadline = time.monotonic() + 380
                         js_heap_max = 0
                         last_stage = None
+                        poll_error = None
                         while time.monotonic() < deadline:
                             time.sleep(1)
-                            state = cdp.call('Runtime.evaluate', expression='globalThis.bootstrapState || null', returnByValue=True).get('result', {}).get('value')
-                            metrics = cdp.call('Performance.getMetrics').get('metrics', [])
+                            # The WASM router shares this main thread; one slow
+                            # evaluate is a missed sample, not a failed run.
+                            try:
+                                state = cdp.call('Runtime.evaluate', expression='globalThis.bootstrapState || null', returnByValue=True).get('result', {}).get('value')
+                                metrics = cdp.call('Performance.getMetrics').get('metrics', [])
+                            except Exception as error:
+                                poll_error = error
+                                continue
                             js_heap_max = max([js_heap_max] + [int(m['value']) for m in metrics if m['name'] == 'JSHeapUsedSize'])
                             if not state:
                                 continue
@@ -164,7 +176,8 @@ def profile(root, output, snapshot, candidates, name, cpu_rate):
                                     chrome_version=version['product'], sampled_js_heap_max_bytes=js_heap_max, **state)
                                 break
                         if result is None:
-                            raise RuntimeError(f'bootstrap page deadline: {name}, stage={last_stage}')
+                            suffix = f', last poll error: {poll_error}' if poll_error else ''
+                            raise RuntimeError(f'bootstrap page deadline: {name}, stage={last_stage}{suffix}')
                         # This is the only retained CDP result: the page's public
                         # receipt and aggregate memory, no protocol/network dump.
                         text = json.dumps(result, ensure_ascii=False, indent=2)

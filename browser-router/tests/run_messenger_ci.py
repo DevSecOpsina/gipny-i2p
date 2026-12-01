@@ -160,12 +160,22 @@ def recovery_metrics(client):
 
 def wait_for(check, seconds, label):
     end = time.monotonic() + seconds
+    last_error = None
     while time.monotonic() < end:
-        value = check()
+        # The WASM core shares the page's main thread, so a single CDP
+        # round-trip can miss its socket deadline while a tunnel build runs.
+        # Treat that as "not ready yet" and keep polling until the real
+        # deadline; every check here is a read-only query.
+        try:
+            value = check()
+        except Exception as error:
+            last_error = error
+            value = None
         if value:
             return value
         time.sleep(2)
-    raise RuntimeError(f'deadline: {label}')
+    suffix = f' (last error: {last_error})' if last_error else ''
+    raise RuntimeError(f'deadline: {label}{suffix}')
 
 
 STARTUP_FAILURES = []
