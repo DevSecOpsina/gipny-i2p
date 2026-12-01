@@ -240,8 +240,8 @@ test('both public cache readers stop streaming at 4 MiB without arrayBuffer allo
 
 test('our typed client patch applies the same explicit hop policy exported to LinkStats', async () => {
   const patch = await readFile(new URL('../../browser-router/patches/client-only-ntcp2.patch', import.meta.url), 'utf8');
-  assert.match(patch, /\+        pub const INBOUND_HOPS: usize = 3;/);
-  assert.match(patch, /\+        pub const OUTBOUND_HOPS: usize = 3;/);
+  assert.match(patch, /\+        pub const INBOUND_HOPS: usize = 2;/);
+  assert.match(patch, /\+        pub const OUTBOUND_HOPS: usize = 2;/);
   assert.match(patch, /\+            let config = TunnelPoolConfig \{[^\n]*num_inbound_hops: Self::INBOUND_HOPS, num_outbound_hops: Self::OUTBOUND_HOPS/);
   const backend = await readFile(new URL('../src/browser-core/backend.ts', import.meta.url), 'utf8');
   assert.match(backend, /const hops = application_tunnel_hops\(\)/);
