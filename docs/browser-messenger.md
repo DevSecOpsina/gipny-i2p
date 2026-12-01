@@ -63,7 +63,7 @@ Cromite153.0.8010.37 отдельно проверен на Linux: при шта
 перезапуска, а тест WebRTC завершился на двустороннем звуке до проверки очереди.
 [Прогон 875a318](https://github.com/gluckdev/gipny-i2p/actions/runs/44312581501) · [Прогон b53459c](https://github.com/gluckdev/gipny-i2p/actions/runs/44322195198).
 
-Чтобы выйти в сеть, оператор делает по порядку:
+Для размещения с форвардером оператор выполняет следующие шаги.
 
 1. Хост с публичным IP и доменом.
 2. TLS-сертификат для домена.
@@ -165,7 +165,7 @@ Origin, capability, подпись, сеть и свежесть RouterInfo и �
 допустимым: её может создать кто угодно. Неизвестный режим и отказ транспорта
 не включают скрытый fallback.
 
-По умолчанию WebRTC требует TURN и `iceTransportPolicy: "relay"`. Явный `all`
+В режиме с форвардером WebRTC по умолчанию требует TURN и `iceTransportPolicy: "relay"`. Явный `all`
 разрешает прямой ICE к транспортному мосту; прямого WebRTC между собеседниками нет.
 ICE-кандидаты LAN/mDNS/IPv6 не используются текущей реализацией, поэтому браузеру
 за NAT для `all` нужен STUN в `rtc_ice_servers` (или публичный адрес): оффер без
@@ -175,6 +175,40 @@ loopback.
 Сигнализация WSS сама по себе может раскрывать IP мосту/CDN; relay-only ICE не
 анонимизирует её. TURN знает IP клиента, время и объём. NTCP2 остаётся сквозным
 между WASM-роутером и I2P-пиром. Нераспознаваемость трафика не доказана.
+
+#### Прямой WebRTC к I2P-пиру
+
+Для прямого подключения укажите в `browser-config.json` адрес NTCP2 из подписанного
+RouterInfo и WebSocket для сигналинга этого же пира. Список принимает от 1 до 64
+записей. Обычные поля снапшота обязательны. Например, транспортная часть конфига выглядит так.
+
+```json
+{
+  "transport": "webrtc",
+  "webrtc_peers": [
+    { "ntcp2_address": "203.0.113.10:12345", "signaling_url": "wss://peer.example.org/signal" }
+  ],
+  "rtc_ice_servers": [{ "urls": "stun:stun.example.org:3478" }]
+}
+```
+
+Замените адрес из примера на публичный IPv4 и порт пира, известного роутеру.
+При наличии списка конфиг выбирает `webrtc-direct`. Это имя также можно указать
+явно. Поля `forwarder_url` и `capability` несовместимы со списком.
+`rtc_ice_policy` по умолчанию равен `all`, поэтому пир может узнать IP браузера.
+За NAT обычно нужен STUN. Для политики `relay` укажите TURN с учётными данными.
+
+На каждое совпадение адреса при исходящем подключении браузер открывает отдельный
+WebSocket к точному `signaling_url`, без подпротокола и параметра `target`.
+После сбора ICE браузер отправляет одно текстовое сообщение
+`{"type":"offer","sdp":"…"}` и ждёт `{"type":"answer","sdp":"…"}` с кандидатами
+пира. Trickle ICE не используется. После ответа WebSocket можно закрыть.
+Пир принимает надёжный упорядоченный DataChannel с label и protocol
+`gipny-ntcp2-v1` и передаёт бинарные сообщения до 16 КиБ включительно своему
+входящему обработчику NTCP2 как непрерывный поток байтов. Обратное направление
+использует тот же канал и тот же предел. Идентичность проверяет обычное
+рукопожатие NTCP2. Для построения туннелей Emissary нужны доступные соседние
+пиры и подходящие RouterInfo в netDb.
 
 <a id="hosting-preparation"></a>
 ### Размещение
@@ -294,7 +328,7 @@ On `b53459c` the WSS receiver timed out after 300 seconds waiting for the
 queued message, and the WebRTC run stopped at the bidirectional audio check
 before it could test recovery. [Run on 875a318](https://github.com/gluckdev/gipny-i2p/actions/runs/44312581501) · [Run on b53459c](https://github.com/gluckdev/gipny-i2p/actions/runs/44322195198).
 
-To go live, an operator does, in order:
+Deployments using a forwarder require the following steps.
 
 1. A host with a public IP and a domain.
 2. A TLS certificate for the domain.
@@ -383,7 +417,7 @@ connection limits. A valid signature alone proves nothing about a target, since
 anyone can sign a RouterInfo. `prepare-netdb`, bootstrap and the WASM dialer apply
 the same port policy. There is no implicit transport fallback.
 
-WebRTC defaults to TURN with `iceTransportPolicy: "relay"`. Explicit `all`
+Forwarded WebRTC defaults to TURN with `iceTransportPolicy: "relay"`. Explicit `all`
 allows direct ICE to the bridge, never to a chat contact. This implementation
 filters LAN/mDNS/IPv6 candidates, so a browser behind NAT needs STUN in
 `rtc_ice_servers` (or a public address) for `all`; offers without a public
@@ -393,12 +427,21 @@ Relay-only ICE does not hide signaling metadata from the WSS endpoint/CDN.
 TURN observes client IP, timing and volume. NTCP2 remains encrypted end to end
 between the browser router and I2P peer; traffic indistinguishability is unproven.
 
+For direct WebRTC, set `transport` to `webrtc` or `webrtc-direct` and supply
+`webrtc_peers` as shown above. Each entry maps an IPv4 NTCP2 address from a
+RouterInfo to that router's signaling WebSocket. Direct mode defaults to ICE
+policy `all`. Each dial opens one WebSocket without a subprotocol, exchanges one
+JSON offer and answer containing the gathered candidates, then closes signaling.
+The remote router must accept the ordered, reliable `gipny-ntcp2-v1` channel
+(label and protocol) and feed its NTCP2 responder binary chunks of up to 16 KiB.
+Emissary still selects peers from its netDb and authenticates them with NTCP2.
+
 Local builds/tests are authorized; final verification runs in GitHub Actions: generate WASM with `wasm-pack build --target web
 --release --locked`, then `npm ci --prefix ui` and `npm run build:browser --prefix ui`.
 Set `VITE_BASE` for a subpath. Serve `ui/browser-dist/` over HTTPS with the
 provided CSP and WASM MIME type; start at `browser.html`.
 Use the JSON schema above beside that page with `Cache-Control: no-store`.
-For WSS choose `/stream` and omit `rtc_*`; WebRTC uses `/rtc`. TURN credentials
+For WSS choose `/stream` and omit `rtc_*`; forwarded WebRTC uses `/rtc`. TURN credentials
 must be short-lived client credentials, never provider API keys. The config is
 public; its capability is neither a profile password nor protection against
 an informed malicious client. TURN credentials published here are effectively

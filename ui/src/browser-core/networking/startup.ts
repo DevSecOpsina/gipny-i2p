@@ -1,3 +1,5 @@
+import type { RouterConfig } from './config';
+
 /** Monotonic milestone timings. Values are elapsed milliseconds since this
  * attempt began; they do not imply that a later stage or tunnel is ready. */
 export class StartupTimings {
@@ -23,7 +25,7 @@ export class PublicPrewarm {
   private receipt: unknown = null;
   constructor(private begin: BeginBootstrap) {}
 
-  start(config: Record<string, string> | null, profile?: string): Promise<void> {
+  start(config: Pick<RouterConfig, 'snapshot_url' | 'snapshot_sha256'> | null, profile?: string): Promise<void> {
     if (!config) { this.cancel(); return Promise.resolve(); }
     const key = JSON.stringify([config.snapshot_url, config.snapshot_sha256]);
     if (key === this.key && this.result && (profile === undefined || this.profile === undefined || this.profile === profile)) {
@@ -35,7 +37,7 @@ export class PublicPrewarm {
     const generation = this.generation;
     this.state = 'loading';
     let job: BootstrapJob;
-    try { job = this.begin(config.snapshot_url!, config.snapshot_sha256!); }
+    try { job = this.begin(config.snapshot_url, config.snapshot_sha256); }
     catch { this.state = 'failed'; return Promise.resolve(); }
     this.job = job;
     this.result = job.ready().then(raw => {

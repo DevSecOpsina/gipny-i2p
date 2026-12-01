@@ -305,3 +305,99 @@ test('centered notices retain full multiline text and live-region semantics with
   } finally { layer.destroy(); }
   assert.equal(layer.el.isConnected, false);
 });
+
+const directPeer = { ntcp2_address: '8.8.8.8:12345', signaling_url: 'wss://peer.example.test/signal' };
+const directConfig = { snapshot_url: config.snapshot_url, snapshot_sha256: config.snapshot_sha256, transport: 'webrtc', webrtc_peers: [directPeer] };
+
+test('direct WebRTC config round-trips through the public cache and rejects ambiguous routes', async () => {
+  const source = new URL('https://app.example.test/browser-config.json');
+  const load = value => loadNetworkConfiguration(source, async () => new Response(JSON.stringify(value)), {});
+  const loaded = await load(directConfig);
+  assert.equal(loaded.rtc.iceTransportPolicy, 'all');
+  assert.deepEqual(loaded.config.webrtc_peers, [directPeer]);
+  assert.deepEqual((await load(loaded.publicValue)).config, loaded.config);
+  for (const extra of [
+    { capability: config.capability }, { forwarder_url: config.forwarder_url }, { transport: 'raw' },
+    { webrtc_peers: [] }, { webrtc_peers: [directPeer, directPeer] }, { transport: 'webrtc-direct', webrtc_peers: undefined },
+    { webrtc_peers: [{ ...directPeer, signaling_url: 'ws://peer.example.test' }] },
+    { webrtc_peers: [{ ...directPeer, ntcp2_address: 'peer.example.test:12345' }] },
+  ]) assert.equal(await load({ ...directConfig, ...extra }), null);
+});
+
+test('RTC dials enforce the configured endpoint and keep direct data independent of signaling', async () => {
+  const sockets = [], peers = [];
+  const originalPeer = globalThis.RTCPeerConnection, originalSocket = globalThis.WebSocket;
+  const sdp = 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=candidate:1 1 UDP 42 8.8.8.8 49152 typ host\r\n';
+  globalThis.RTCPeerConnection = class {
+    constructor() { peers.push(this); }
+    iceGatheringState = 'complete';
+    createDataChannel(label, options) {
+      assert.equal(label, 'gipny-ntcp2-v1');
+      assert.deepEqual(options, { ordered: true, protocol: label });
+      this.channel = { bufferedAmount: 0, close() {}, send(bytes) { this.sent = [...bytes]; } };
+      return this.channel;
+    }
+    async createOffer() { return { type: 'offer', sdp }; }
+    async setLocalDescription(offer) { this.localDescription = offer; }
+    async setRemoteDescription(answer) { this.remoteDescription = answer; }
+    close() { this.closed = true; }
+  };
+  globalThis.WebSocket = class {
+    constructor(...args) { this.args = args; this.protocol = args[1] ?? ''; sockets.push(this); }
+    sent = [];
+    send(text) { this.sent.push(JSON.parse(text)); }
+    close() { this.closed = true; }
+  };
+  const fakePort = () => ({ packets: [], postMessage(packet) { this.packets.push(packet); }, close() { this.closed = true; } });
+  try {
+    for (const direct of [true, false]) {
+      const deployment = direct ? directConfig : { ...config, transport: 'webrtc', rtc_ice_policy: 'all' };
+      globalThis.fetch = async () => new Response(JSON.stringify(deployment));
+      const client = new BrowserCoreClient();
+      try {
+        await client.configure();
+        const worker = WorkerFixture.all.at(-1);
+        const connect = (endpoint, protocol) => {
+          const port = fakePort();
+          worker.onmessage({ data: { event: 'rtc_connect', endpoint, protocol }, ports: [port] });
+          return port;
+        };
+        const endpoint = direct ? directPeer.signaling_url : config.forwarder_url + '?target=8.8.8.8%3A12345';
+        const protocol = direct ? '' : 'gipny.ntcp2.v1.' + config.capability;
+        assert.equal(connect(endpoint, direct ? 'wrong' : '').closed, true);
+        assert.equal(connect('wss://other.example.test/signal', protocol).closed, true);
+        if (direct) assert.equal(connect(endpoint + '?target=other', protocol).closed, true);
+        const port = connect(endpoint, protocol);
+        const peer = peers.at(-1), signal = sockets.at(-1);
+        assert.deepEqual(signal.args, direct ? [endpoint] : [endpoint, protocol]);
+        signal.onopen();
+        await tick();
+        assert.deepEqual(signal.sent, [{ type: 'offer', sdp }]);
+        signal.onmessage({ data: JSON.stringify({ type: 'answer', sdp }) });
+        assert.deepEqual(peer.remoteDescription, { type: 'answer', sdp });
+        if (direct) {
+          assert.ok(signal.closed);
+          signal.onclose?.();
+          assert.ok(!peer.closed);
+        } else assert.ok(!signal.closed);
+
+        peer.channel.readyState = 'open';
+        peer.channel.onopen();
+        port.onmessage({ data: { kind: 'write', data: Uint8Array.of(1, 2, 3).buffer } });
+        await tick();
+        assert.deepEqual(peer.channel.sent, [1, 2, 3]);
+        const incoming = Uint8Array.of(4, 5).buffer;
+        peer.channel.onmessage({ data: incoming });
+        assert.deepEqual(port.packets, [{ kind: 'open' }, { kind: 'written', size: 3 }, { kind: 'data', data: incoming }]);
+        assert.equal(signal.sent.length, 1);
+        if (direct) peer.channel.onclose();
+        else signal.onclose();
+        assert.ok(port.closed && peer.closed);
+      } finally { client.terminate(); }
+    }
+  } finally {
+    globalThis.WebSocket = originalSocket;
+    if (originalPeer === undefined) delete globalThis.RTCPeerConnection;
+    else globalThis.RTCPeerConnection = originalPeer;
+  }
+});

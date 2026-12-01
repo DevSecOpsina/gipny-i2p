@@ -32,74 +32,147 @@ const QUEUE_DEPTH: usize = 8;
 const MAX_BUFFERED: u32 = 2 * MAX_FRAME as u32;
 const IO_TIMEOUT_MS: f64 = 30_000.0;
 
+#[derive(Clone, Copy)]
+enum SocketKind {
+    Ws,
+    Rtc,
+    Raw,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct RtcPeer {
+    pub ntcp2_address: std::net::SocketAddrV4,
+    pub signaling_url: String,
+}
+
+// Direct transports are configured by the wasm-only network module.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) enum BrowserTransport {
+    Forwarder {
+        url: url::Url,
+        protocol: Option<String>,
+        rtc: bool,
+    },
+    RtcDirect(Vec<RtcPeer>),
+    Raw,
+}
+
 thread_local! {
-    static FORWARDER: RefCell<Option<(url::Url, Option<String>, bool)>> = const { RefCell::new(None) };
-    /// `transport: "raw"` opens a Direct Sockets TCP connection straight to the
-    /// peer's NTCP2 address; no forwarder URL or capability is configured.
-    static RAW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TRANSPORT: RefCell<Option<BrowserTransport>> = const { RefCell::new(None) };
 }
 
-/// Authenticate through a WebSocket subprotocol, keeping the capability out of
-/// URLs and access logs. The forwarder must echo the selected subprotocol.
-pub fn configure_forwarder_authenticated(
-    endpoint: &str,
-    capability: &str,
-) -> Result<(), &'static str> {
-    if capability.len() != 43
-        || !capability
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    {
-        return Err("capability must be a 32-byte unpadded base64url token");
-    }
-    configure_forwarder(endpoint)?;
-    FORWARDER.with(|value| {
-        if let Some((_, protocol, _)) = value.borrow_mut().as_mut() {
-            *protocol = Some(format!("gipny.ntcp2.v1.{capability}"));
-        }
-    });
-    Ok(())
-}
-
-/// Configure the byte forwarder's endpoint for this browser thread. Target
-/// selection is a `target=<IP:port>` query parameter; authentication/allowlisting
-/// must be implemented by the forwarder before using it outside CI/loopback.
-pub fn configure_forwarder(endpoint: &str) -> Result<(), &'static str> {
-    let url = url::Url::parse(endpoint).map_err(|_| "invalid forwarder URL")?;
+fn websocket_url(endpoint: &str) -> Result<url::Url, &'static str> {
+    let url = url::Url::parse(endpoint).map_err(|_| "invalid WebSocket URL")?;
     let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     if url.scheme() != "wss" && !(url.scheme() == "ws" && loopback) {
-        return Err("forwarder requires wss, or ws on loopback");
+        return Err("WebSocket requires wss, or ws on loopback");
     }
     if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
         return Err("credentials and fragments are not supported");
     }
-    FORWARDER.with(|value| *value.borrow_mut() = Some((url, None, false)));
+    Ok(url)
+}
+
+impl BrowserTransport {
+    pub(crate) fn install(self) {
+        TRANSPORT.with(|slot| *slot.borrow_mut() = Some(self));
+    }
+
+    pub(crate) fn authenticated(
+        endpoint: &str,
+        capability: &str,
+        rtc: bool,
+    ) -> Result<Self, &'static str> {
+        if capability.len() != 43
+            || !capability
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return Err("capability must be a 32-byte unpadded base64url token");
+        }
+        Ok(Self::Forwarder {
+            url: websocket_url(endpoint)?,
+            protocol: Some(format!("gipny.ntcp2.v1.{capability}")),
+            rtc,
+        })
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(crate) fn rtc_direct(peers: Vec<RtcPeer>) -> Result<Self, &'static str> {
+        if !(1..=64).contains(&peers.len()) {
+            return Err("expected 1 to 64 WebRTC peers");
+        }
+        let mut seen = std::collections::HashSet::new();
+        for peer in &peers {
+            if !crate::ntcp2::is_allowed_ntcp2_port(peer.ntcp2_address.port())
+                || !seen.insert(peer.ntcp2_address)
+            {
+                return Err("invalid or duplicate WebRTC peer NTCP2 address");
+            }
+            if peer.signaling_url.len() > 4096
+                || websocket_url(&peer.signaling_url)?.query().is_some()
+            {
+                return Err("invalid WebRTC signaling URL");
+            }
+        }
+        Ok(Self::RtcDirect(peers))
+    }
+
+    fn dial(&self, address: SocketAddr) -> Option<(SocketKind, String, Option<String>)> {
+        if !crate::ntcp2::is_allowed_ntcp2_port(address.port()) {
+            return None;
+        }
+        match self {
+            Self::Raw => Some((SocketKind::Raw, address.to_string(), None)),
+            Self::RtcDirect(peers) => {
+                let peer = peers
+                    .iter()
+                    .find(|p| SocketAddr::V4(p.ntcp2_address) == address)?;
+                Some((SocketKind::Rtc, peer.signaling_url.clone(), None))
+            }
+            Self::Forwarder { url, protocol, rtc } => {
+                let mut endpoint = url.clone();
+                let query: Vec<_> = endpoint
+                    .query_pairs()
+                    .into_owned()
+                    .filter(|(k, _)| k != "target")
+                    .collect();
+                endpoint.set_query(None);
+                endpoint
+                    .query_pairs_mut()
+                    .extend_pairs(query)
+                    .append_pair("target", &address.to_string());
+                Some((
+                    if *rtc {
+                        SocketKind::Rtc
+                    } else {
+                        SocketKind::Ws
+                    },
+                    endpoint.into(),
+                    protocol.clone(),
+                ))
+            }
+        }
+    }
+}
+
+/// Authenticate the byte forwarder with a capability in the WebSocket subprotocol.
+pub fn configure_forwarder_authenticated(
+    endpoint: &str,
+    capability: &str,
+) -> Result<(), &'static str> {
+    BrowserTransport::authenticated(endpoint, capability, false)?.install();
     Ok(())
 }
 
-// Called only from the wasm-only `network` module.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(crate) fn configure_transport(
-    endpoint: &str,
-    capability: &str,
-    transport: &str,
-) -> Result<(), &'static str> {
-    match transport {
-        "wss" | "webrtc" => {
-            configure_forwarder_authenticated(endpoint, capability)?;
-            FORWARDER.with(|value| {
-                if let Some((_, _, rtc)) = value.borrow_mut().as_mut() {
-                    *rtc = transport == "webrtc";
-                }
-            });
-        }
-        "raw" => {
-            // Direct Sockets: the browser opens TCP itself, so there is no
-            // forwarder endpoint or capability to validate.
-            RAW.with(|value| value.set(true));
-        }
-        _ => return Err("unknown browser transport"),
+/// Configure the unauthenticated WebSocket forwarder used by local fixtures.
+pub fn configure_forwarder(endpoint: &str) -> Result<(), &'static str> {
+    BrowserTransport::Forwarder {
+        url: websocket_url(endpoint)?,
+        protocol: None,
+        rtc: false,
     }
+    .install();
     Ok(())
 }
 
@@ -332,39 +405,9 @@ impl TcpStream for BrowserTcpStream {
         // Start JS work synchronously; the returned future captures only a
         // oneshot receiver, not a WebSocket, Closure, Rc or JS timer.
         let (reply, result) = oneshot::channel();
-        let raw = RAW.with(|v| v.get());
-        if raw {
-            // Direct Sockets: connect straight to the peer's NTCP2 address. The
-            // same port policy guards against a poisoned RouterInfo naming a
-            // service port.
-            if crate::ntcp2::is_allowed_ntcp2_port(address.port()) {
-                crate::tasks::spawn_local(run_socket(
-                    address.to_string(),
-                    None,
-                    false,
-                    true,
-                    reply,
-                ));
-            }
-        } else {
-            let endpoint = FORWARDER.with(|v| v.borrow().clone());
-            // The forwarder refuses these ports too; failing locally avoids a
-            // pointless bridge request for a RouterInfo that names a service port.
-            let endpoint = endpoint.filter(|_| crate::ntcp2::is_allowed_ntcp2_port(address.port()));
-            if let Some((mut endpoint, protocol, rtc)) = endpoint {
-                // Do not allow a configured query to shadow the selected target.
-                let query: Vec<_> = endpoint
-                    .query_pairs()
-                    .filter(|(k, _)| k != "target")
-                    .map(|(k, v)| (k.into_owned(), v.into_owned()))
-                    .collect();
-                endpoint.set_query(None);
-                endpoint
-                    .query_pairs_mut()
-                    .extend_pairs(query)
-                    .append_pair("target", &address.to_string());
-                crate::tasks::spawn_local(run_socket(endpoint.into(), protocol, rtc, false, reply));
-            }
+        let dial = TRANSPORT.with(|slot| slot.borrow().as_ref()?.dial(address));
+        if let Some((kind, endpoint, protocol)) = dial {
+            crate::tasks::spawn_local(run_socket(kind, endpoint, protocol, reply));
         }
         async move { result.await.ok().flatten() }
     }
@@ -566,25 +609,20 @@ impl Drop for SocketGuard {
 }
 
 async fn run_socket(
+    kind: SocketKind,
     endpoint: String,
     protocol: Option<String>,
-    rtc: bool,
-    raw: bool,
     reply: oneshot::Sender<Option<BrowserTcpStream>>,
 ) {
-    let socket = if raw {
-        create_raw_socket(&endpoint).map(TransportSocket::Raw)
-    } else {
-        match (rtc, protocol.as_deref()) {
-            (true, Some(protocol)) => {
-                create_rtc_socket(&endpoint, protocol).map(TransportSocket::Rtc)
-            }
-            (true, None) => return,
-            (false, Some(protocol)) => {
-                WebSocket::new_with_str(&endpoint, protocol).map(TransportSocket::Ws)
-            }
-            (false, None) => WebSocket::new(&endpoint).map(TransportSocket::Ws),
+    let socket = match kind {
+        SocketKind::Raw => create_raw_socket(&endpoint).map(TransportSocket::Raw),
+        SocketKind::Rtc => create_rtc_socket(&endpoint, protocol.as_deref().unwrap_or(""))
+            .map(TransportSocket::Rtc),
+        SocketKind::Ws => match &protocol {
+            Some(protocol) => WebSocket::new_with_str(&endpoint, protocol),
+            None => WebSocket::new(&endpoint),
         }
+        .map(TransportSocket::Ws),
     };
     let Ok(ws) = socket else {
         return;
@@ -677,7 +715,11 @@ async fn run_socket(
         terminal: terminal.clone(),
     };
 
-    let timeout = gloo_timers::future::TimeoutFuture::new(if rtc || raw { 30_000 } else { 10_000 });
+    let timeout = gloo_timers::future::TimeoutFuture::new(if matches!(kind, SocketKind::Ws) {
+        10_000
+    } else {
+        30_000
+    });
     if !matches!(
         futures::future::select(opened_rx, timeout).await,
         futures::future::Either::Left((Ok(true), _))
@@ -737,5 +779,35 @@ async fn run_socket(
                 let _ = ack.send(true);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_rtc_dials_only_the_matching_routerinfo_address() {
+        let peers = [
+            ("8.8.8.8:12345", "wss://one.example/rtc"),
+            ("1.1.1.1:23456", "wss://two.example/rtc"),
+        ];
+        let transport = BrowserTransport::rtc_direct(
+            peers
+                .iter()
+                .map(|(address, url)| RtcPeer {
+                    ntcp2_address: address.parse().unwrap(),
+                    signaling_url: url.to_string(),
+                })
+                .collect(),
+        )
+        .unwrap();
+        for (address, url) in peers {
+            let (kind, endpoint, auth) = transport.dial(address.parse().unwrap()).unwrap();
+            assert!(matches!(kind, SocketKind::Rtc));
+            assert_eq!(endpoint, url);
+            assert!(auth.is_none());
+        }
+        assert!(transport.dial("1.1.1.1:12345".parse().unwrap()).is_none());
     }
 }

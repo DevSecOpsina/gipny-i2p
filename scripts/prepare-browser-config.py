@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Validate public browser deployment data. No builds, network or secret output."""
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
@@ -10,20 +11,41 @@ from urllib.parse import urlsplit
 
 def validate(value):
     allowed = {'snapshot_url', 'snapshot_sha256', 'forwarder_url', 'capability',
-               'transport', 'rtc_ice_policy', 'rtc_ice_servers'}
+               'transport', 'webrtc_peers', 'rtc_ice_policy', 'rtc_ice_servers'}
     if not isinstance(value, dict) or set(value) - allowed:
         raise ValueError('unexpected browser configuration fields')
     transport = value.get('transport', 'wss')
-    if transport not in ('wss', 'webrtc', 'raw'):
+    if transport not in ('wss', 'webrtc', 'webrtc-direct', 'raw'):
         raise ValueError('unsupported browser transport')
     for key in ('snapshot_url', 'snapshot_sha256'):
         if not isinstance(value.get(key), str) or len(value[key]) > 4096:
             raise ValueError('missing or invalid browser configuration field')
-    if transport == 'raw':
-        # Direct Sockets: the browser opens TCP itself, so a forwarder or
-        # capability would be silently ignored. Reject them explicitly.
-        if value.get('forwarder_url') is not None or value.get('capability') is not None:
-            raise ValueError('raw transport must not configure a forwarder or capability')
+    direct = transport == 'webrtc-direct' or (transport == 'webrtc' and 'webrtc_peers' in value)
+    if direct:
+        peers = value.get('webrtc_peers')
+        if not isinstance(peers, list) or not 1 <= len(peers) <= 64:
+            raise ValueError('expected 1 to 64 WebRTC peers')
+        seen = set()
+        for peer in peers:
+            if not isinstance(peer, dict) or set(peer) != {'ntcp2_address', 'signaling_url'}:
+                raise ValueError('invalid WebRTC peer')
+            address, url = peer['ntcp2_address'], peer['signaling_url']
+            if not isinstance(address, str) or not isinstance(url, str) or len(url) > 4096:
+                raise ValueError('invalid WebRTC peer')
+            ip, _, port = address.partition(':')
+            IPv4Address(ip)
+            if not re.fullmatch('[1-9][0-9]{3,4}', port) or not 1024 <= int(port) <= 65535 or address in seen:
+                raise ValueError('invalid or duplicate NTCP2 address')
+            seen.add(address)
+            parsed = urlsplit(url)
+            if (parsed.scheme != 'wss' or not parsed.hostname or parsed.username is not None or parsed.password is not None
+                    or '?' in url or '#' in url or parsed.hostname in ('localhost', '127.0.0.1', '::1')):
+                raise ValueError('invalid public WebRTC signaling URL')
+    elif 'webrtc_peers' in value:
+        raise ValueError('WebRTC peers require WebRTC transport')
+    if transport == 'raw' or direct:
+        if 'forwarder_url' in value or 'capability' in value:
+            raise ValueError('direct transport must not configure a forwarder or capability')
     else:
         for key in ('forwarder_url', 'capability'):
             if not isinstance(value.get(key), str) or len(value[key]) > 4096:
@@ -36,7 +58,7 @@ def validate(value):
             raise ValueError('loopback fixtures cannot be deployed')
     if not re.fullmatch('[a-fA-F0-9]{64}', value['snapshot_sha256']):
         raise ValueError('invalid snapshot digest')
-    if transport != 'raw':
+    if transport != 'raw' and not direct:
         parsed = urlsplit(value['forwarder_url'])
         if parsed.scheme != 'wss' or not parsed.hostname or parsed.username or parsed.password or parsed.fragment or parsed.query:
             raise ValueError('public deployment requires WSS without credentials, query or fragment')
@@ -46,8 +68,8 @@ def validate(value):
             raise ValueError('forwarder path does not match transport')
         if not re.fullmatch('[A-Za-z0-9_-]{43}', value['capability']):
             raise ValueError('invalid capability format')
-    if transport == 'webrtc':
-        policy = value.get('rtc_ice_policy', 'relay')
+    if transport == 'webrtc' or direct:
+        policy = value.get('rtc_ice_policy', 'all' if direct else 'relay')
         servers = value.get('rtc_ice_servers', [])
         if policy not in ('relay', 'all') or not isinstance(servers, list) or len(servers) > 4:
             raise ValueError('invalid ICE configuration')

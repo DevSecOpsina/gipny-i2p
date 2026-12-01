@@ -20,8 +20,8 @@ const DEADLINE = 30_000;
 const LABEL = 'gipny-ntcp2-v1';
 type Packet = { kind: string; data?: ArrayBuffer; size?: number };
 
-export function rtcSettings(value: Record<string, unknown>): RtcSettings {
-  const policy = value.rtc_ice_policy ?? 'relay';
+export function rtcSettings(value: Record<string, unknown>, defaultPolicy: RTCIceTransportPolicy = 'relay'): RtcSettings {
+  const policy = value.rtc_ice_policy ?? defaultPolicy;
   if (policy !== 'relay' && policy !== 'all') throw new Error('Invalid WebRTC ICE policy');
   const raw = value.rtc_ice_servers ?? [];
   if (!Array.isArray(raw) || raw.length > 4) throw new Error('Invalid WebRTC ICE servers');
@@ -130,16 +130,17 @@ export class RtcBridge {
   close(): void { for (const close of [...this.sessions]) close(); }
   connect(endpoint: string, protocol: string, port: MessagePort): void {
     if (this.sessions.size >= 16 || typeof RTCPeerConnection !== 'function') { port.postMessage({ kind: 'error' }); port.close(); return; }
+    const direct = protocol === '';
     const peer = new RTCPeerConnection({ ...this.settings, iceCandidatePoolSize: 0 });
     let data: RTCDataChannel, signal: WebSocket;
     try {
       data = peer.createDataChannel(LABEL, { ordered: true, protocol: LABEL });
       data.binaryType = 'arraybuffer';
-      signal = new WebSocket(endpoint, protocol);
+      signal = direct ? new WebSocket(endpoint) : new WebSocket(endpoint, protocol);
     } catch {
       peer.close(); port.postMessage({ kind: 'error' }); port.close(); return;
     }
-    let closed = false, answered = false, queuedBytes = 0, receivedBytes = 0;
+    let closed = false, offered = false, answered = false, queuedBytes = 0, receivedBytes = 0;
     let pending = Promise.resolve();
     let resume: (() => void) | null = null;
     const close = (): void => {
@@ -222,15 +223,22 @@ export class RtcBridge {
         const offer = JSON.stringify({ type: 'offer', sdp: filteredSdp(peer.localDescription.sdp, this.settings.fixturePrivate) });
         if (offer.length > 65536) throw new Error('SDP too large');
         signal.send(offer);
+        offered = true;
       })().catch(close);
     };
     signal.onmessage = (event: MessageEvent): void => {
-      if (answered || typeof event.data !== 'string' || event.data.length > 65536) { close(); return; }
+      if (!offered || answered || typeof event.data !== 'string' || event.data.length > 65536) { close(); return; }
       answered = true;
       try {
         const answer = JSON.parse(event.data) as RTCSessionDescriptionInit;
         if (answer.type !== 'answer' || typeof answer.sdp !== 'string') { close(); return; }
         answer.sdp = filteredSdp(answer.sdp, this.settings.fixturePrivate);
+        if (direct) {
+          // The peer may close signaling immediately after sending its answer,
+          // before setRemoteDescription or the DTLS handshake completes.
+          signal.onclose = null; signal.onerror = null;
+          signal.close();
+        }
         void peer.setRemoteDescription(answer).catch(close);
       } catch { close(); }
     };

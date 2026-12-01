@@ -28,6 +28,7 @@ use crate::{
     bootstrap,
     engine::BrowserEngine,
     router::{client_config, verify_no_listener},
+    socket::{BrowserTransport, RtcPeer},
     tasks::TaskScope,
     BrowserRuntime, BrowserTcpStream,
 };
@@ -57,19 +58,23 @@ struct ConfigDto {
     capability: Option<String>,
     #[serde(default = "default_transport")]
     transport: String,
+    webrtc_peers: Option<Vec<RtcPeer>>,
 }
 
 fn default_transport() -> String {
     "wss".into()
 }
 
-fn validate_config(config_json: &str) -> Result<ConfigDto, String> {
+struct NetworkConfig {
+    capability: Option<String>,
+    snapshot_url: String,
+    snapshot_sha256: String,
+    transport: BrowserTransport,
+}
+
+fn validate_config(config_json: &str) -> Result<NetworkConfig, String> {
     let cfg: ConfigDto =
         serde_json::from_str(config_json).map_err(|e| format!("invalid config JSON: {e}"))?;
-
-    if !matches!(cfg.transport.as_str(), "wss" | "webrtc" | "raw") {
-        return Err("unknown browser transport".into());
-    }
 
     let snap_url =
         url::Url::parse(&cfg.snapshot_url).map_err(|_| "invalid snapshot URL".to_string())?;
@@ -92,47 +97,38 @@ fn validate_config(config_json: &str) -> Result<ConfigDto, String> {
         return Err("snapshot SHA256 must contain 64 hex digits".into());
     }
 
-    if cfg.transport == "raw" {
-        // Direct Sockets: the browser opens TCP itself, so a forwarder or
-        // capability would be silently ignored. Reject them explicitly.
-        if cfg.forwarder_url.is_some() || cfg.capability.is_some() {
-            return Err("raw transport must not configure a forwarder or capability".into());
+    let transport = match (cfg.transport.as_str(), cfg.webrtc_peers) {
+        ("webrtc" | "webrtc-direct", Some(peers)) => {
+            if cfg.forwarder_url.is_some() || cfg.capability.is_some() {
+                return Err(
+                    "direct WebRTC peers cannot be combined with a forwarder or capability".into(),
+                );
+            }
+            BrowserTransport::rtc_direct(peers)?
         }
-        return Ok(cfg);
-    }
-
-    let fwd = cfg
-        .forwarder_url
-        .as_deref()
-        .ok_or_else(|| "missing forwarder URL".to_string())?;
-    let fwd_url = url::Url::parse(fwd).map_err(|_| "invalid forwarder URL".to_string())?;
-    let fwd_loopback = matches!(
-        fwd_url.host_str(),
-        Some("localhost" | "127.0.0.1" | "[::1]")
-    );
-    if fwd_url.scheme() != "wss" && !(fwd_url.scheme() == "ws" && fwd_loopback) {
-        return Err("forwarder requires wss, or ws on loopback".into());
-    }
-    if !fwd_url.username().is_empty()
-        || fwd_url.password().is_some()
-        || fwd_url.fragment().is_some()
-    {
-        return Err("forwarder credentials and fragments are not supported".into());
-    }
-
-    let cap = cfg
-        .capability
-        .as_deref()
-        .ok_or_else(|| "missing capability".to_string())?;
-    if cap.len() != 43
-        || !cap
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    {
-        return Err("capability must be a 32-byte unpadded base64url token".into());
-    }
-
-    Ok(cfg)
+        ("webrtc-direct", None) => return Err("missing WebRTC peers".into()),
+        (_, Some(_)) => return Err("WebRTC peers require WebRTC transport".into()),
+        ("raw", None) => {
+            if cfg.forwarder_url.is_some() || cfg.capability.is_some() {
+                return Err("raw transport must not configure a forwarder or capability".into());
+            }
+            BrowserTransport::Raw
+        }
+        ("wss" | "webrtc", None) => BrowserTransport::authenticated(
+            cfg.forwarder_url
+                .as_deref()
+                .ok_or("missing forwarder URL")?,
+            cfg.capability.as_deref().ok_or("missing capability")?,
+            cfg.transport == "webrtc",
+        )?,
+        _ => return Err("unknown browser transport".into()),
+    };
+    Ok(NetworkConfig {
+        capability: cfg.capability,
+        snapshot_url: cfg.snapshot_url,
+        snapshot_sha256: cfg.snapshot_sha256,
+        transport,
+    })
 }
 
 #[derive(serde::Serialize)]
@@ -450,14 +446,8 @@ impl BrowserNetwork {
     ) -> Result<BrowserNetwork, JsValue> {
         let config = validate_config(config_json).map_err(|e| JsValue::from_str(&e))?;
 
-        crate::socket::configure_transport(
-            config.forwarder_url.as_deref().unwrap_or(""),
-            config.capability.as_deref().unwrap_or(""),
-            &config.transport,
-        )
-        .map_err(JsValue::from_str)?;
-
         let scope = TaskScope::enter().map_err(JsValue::from_str)?;
+        config.transport.install();
 
         let fatal_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let fatal_writer = fatal_error.clone();
@@ -1011,6 +1001,27 @@ mod tests {
         assert_eq!(active.load(Ordering::SeqCst), 0);
         assert!(JsFuture::from(stream.read_frame()).await.is_err());
         // The wrapper deliberately remains alive until the end of this test.
+    }
+
+    #[wasm_bindgen_test]
+    fn direct_webrtc_config_requires_peer_routes_and_excludes_forwarder() {
+        let mut cfg = serde_json::json!({
+            "snapshot_url": "https://seeds.example/snapshot.tar.gz",
+            "snapshot_sha256": "a".repeat(64),
+            "transport": "webrtc",
+            "webrtc_peers": [{"ntcp2_address": "8.8.8.8:12345", "signaling_url": "wss://peer.example/signal"}],
+        });
+        assert!(matches!(
+            validate_config(&cfg.to_string()).unwrap().transport,
+            BrowserTransport::RtcDirect(_)
+        ));
+        cfg["transport"] = "webrtc-direct".into();
+        assert!(validate_config(&cfg.to_string()).is_ok());
+        cfg["capability"] = "a".repeat(43).into();
+        assert!(validate_config(&cfg.to_string()).is_err());
+        cfg.as_object_mut().unwrap().remove("capability");
+        cfg.as_object_mut().unwrap().remove("webrtc_peers");
+        assert!(validate_config(&cfg.to_string()).is_err());
     }
 
     #[wasm_bindgen_test]
