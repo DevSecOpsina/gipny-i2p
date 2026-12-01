@@ -270,7 +270,13 @@ impl Vault {
     // Tickets live in the current document only. The stored enrollment wraps
     // the opposite direction, so the credential alone cannot open the record.
     fn ticket_aad(header: &Header, id: &[u8]) -> Vec<u8> {
-        [b"gipny/browser/quick-unlock/v1".as_slice(), header.profile.as_bytes(), &header.salt, id].concat()
+        [
+            b"gipny/browser/quick-unlock/v1".as_slice(),
+            header.profile.as_bytes(),
+            &header.salt,
+            id,
+        ]
+        .concat()
     }
 
     fn ticket(&self, key: &[u8; 32], id: &[u8]) -> Result<Vec<u8>, String> {
@@ -278,33 +284,61 @@ impl Vault {
         Ok([wrapped.nonce.as_slice(), &wrapped.ciphertext].concat())
     }
 
-    fn read_ticket(header: &Header, key: &[u8; 32], id: &[u8], ticket: &[u8]) -> Result<Zeroizing<[u8; 32]>, String> {
-        if ticket.len() != 72 { return Err("primary password required".into()); }
-        let wrapped = WrappedKey { nonce: ticket[..24].try_into().unwrap(), ciphertext: ticket[24..].to_vec() };
+    fn read_ticket(
+        header: &Header,
+        key: &[u8; 32],
+        id: &[u8],
+        ticket: &[u8],
+    ) -> Result<Zeroizing<[u8; 32]>, String> {
+        if ticket.len() != 72 {
+            return Err("primary password required".into());
+        }
+        let wrapped = WrappedKey {
+            nonce: ticket[..24].try_into().unwrap(),
+            ciphertext: ticket[24..].to_vec(),
+        };
         unwrap(key, &wrapped, &Self::ticket_aad(header, id))
     }
 
     fn credential_aad(header: &Header, entry: &Passkey) -> Result<Vec<u8>, String> {
-        bincode::serialize(&(PASSKEY_CONTEXT, &header.profile, &entry.credential_id, &entry.rp_id, entry.salt))
-            .map_err(|_| "passkey context".into())
+        bincode::serialize(&(
+            PASSKEY_CONTEXT,
+            &header.profile,
+            &entry.credential_id,
+            &entry.rp_id,
+            entry.salt,
+        ))
+        .map_err(|_| "passkey context".into())
     }
 
     pub fn quick_tickets(&self) -> Result<QuickTickets, String> {
         let mut passkeys = Vec::new();
         for entry in &self.header.passkeys {
             let key = if entry.session_bound {
-                unwrap(&self.key, &entry.wrapped, &Self::credential_aad(&self.header, entry)?)?
+                unwrap(
+                    &self.key,
+                    &entry.wrapped,
+                    &Self::credential_aad(&self.header, entry)?,
+                )?
             } else {
                 // Older profiles already store a PRF-wrapped vault key. Also
                 // require a proof issued since password authentication.
                 self.key.clone()
             };
-            passkeys.push((entry.credential_id.clone(), self.ticket(&key, &entry.credential_id)?));
+            passkeys.push((
+                entry.credential_id.clone(),
+                self.ticket(&key, &entry.credential_id)?,
+            ));
         }
-        let pin = self.header.pin.as_ref().map(|entry| {
-            let key = unwrap(&self.key, &entry.sealed, b"gipny/browser/pin-enrollment/v1")?;
-            self.ticket(&key, b"pin")
-        }).transpose()?;
+        let pin = self
+            .header
+            .pin
+            .as_ref()
+            .map(|entry| {
+                let key = unwrap(&self.key, &entry.sealed, b"gipny/browser/pin-enrollment/v1")?;
+                self.ticket(&key, b"pin")
+            })
+            .transpose()?;
         Ok(QuickTickets { pin, passkeys })
     }
 
@@ -314,13 +348,23 @@ impl Vault {
         }
         let salt = random_array();
         let key = password_key(pin, &salt)?;
-        self.header.pin = Some(Pin { salt, sealed: wrap(&self.key, &key, b"gipny/browser/pin-enrollment/v1")? });
+        self.header.pin = Some(Pin {
+            salt,
+            sealed: wrap(&self.key, &key, b"gipny/browser/pin-enrollment/v1")?,
+        });
         Ok(())
     }
 
-    pub fn open_pin(profile: &str, pin: &str, ticket: &[u8], bytes: &[u8]) -> Result<(Self, Zeroizing<Vec<u8>>), String> {
+    pub fn open_pin(
+        profile: &str,
+        pin: &str,
+        ticket: &[u8],
+        bytes: &[u8],
+    ) -> Result<(Self, Zeroizing<Vec<u8>>), String> {
         let record = Record::parse(bytes)?;
-        if record.header.profile != profile { return Err("profile name mismatch".into()); }
+        if record.header.profile != profile {
+            return Err("profile name mismatch".into());
+        }
         let entry = record.header.pin.as_ref().ok_or("PIN unavailable")?;
         let key = password_key(pin, &entry.salt)?;
         let master = Self::read_ticket(&record.header, &key, b"pin", ticket)?;
@@ -333,26 +377,56 @@ impl Vault {
         Self::read_ticket(&self.header, &key, b"pin", ticket).map(|_| ())
     }
 
-    pub fn open_passkey(profile: &str, credential_id: &[u8], prf: &[u8], ticket: &[u8], bytes: &[u8])
-        -> Result<(Self, Zeroizing<Vec<u8>>), String> {
+    pub fn open_passkey(
+        profile: &str,
+        credential_id: &[u8],
+        prf: &[u8],
+        ticket: &[u8],
+        bytes: &[u8],
+    ) -> Result<(Self, Zeroizing<Vec<u8>>), String> {
         let record = Record::parse(bytes)?;
-        if record.header.profile != profile { return Err("profile name mismatch".into()); }
-        let entry = record.header.passkeys.iter().find(|entry| entry.credential_id == credential_id)
+        if record.header.profile != profile {
+            return Err("profile name mismatch".into());
+        }
+        let entry = record
+            .header
+            .passkeys
+            .iter()
+            .find(|entry| entry.credential_id == credential_id)
             .ok_or("passkey is not enrolled for this profile")?;
         let kek = passkey_key(profile, credential_id, &entry.salt, prf)?;
-        let gate = if entry.session_bound { kek } else {
-            unwrap(&kek, &entry.wrapped, &Self::credential_aad(&record.header, entry)?)?
+        let gate = if entry.session_bound {
+            kek
+        } else {
+            unwrap(
+                &kek,
+                &entry.wrapped,
+                &Self::credential_aad(&record.header, entry)?,
+            )?
         };
         let master = Self::read_ticket(&record.header, &gate, credential_id, ticket)?;
         Self::open_record(master, record)
     }
 
     pub fn verify_passkey(&self, credential_id: &[u8], prf: &[u8]) -> Result<(), String> {
-        let entry = self.header.passkeys.iter().find(|entry| entry.credential_id == credential_id)
+        let entry = self
+            .header
+            .passkeys
+            .iter()
+            .find(|entry| entry.credential_id == credential_id)
             .ok_or("passkey is not enrolled for this profile")?;
         let kek = passkey_key(&self.header.profile, credential_id, &entry.salt, prf)?;
-        let (wrapping, expected) = if entry.session_bound { (&self.key, &kek) } else { (&kek, &self.key) };
-        if unwrap(wrapping, &entry.wrapped, &Self::credential_aad(&self.header, entry)?)? != *expected {
+        let (wrapping, expected) = if entry.session_bound {
+            (&self.key, &kek)
+        } else {
+            (&kek, &self.key)
+        };
+        if unwrap(
+            wrapping,
+            &entry.wrapped,
+            &Self::credential_aad(&self.header, entry)?,
+        )? != *expected
+        {
             return Err("wrong passkey".into());
         }
         Ok(())
@@ -653,7 +727,11 @@ mod tests {
         let ticket = vault.quick_tickets().unwrap().passkeys[0].1.clone();
         assert!(Vault::open_passkey("profile", &id, &prf, &[], selected).is_err());
         assert!(Vault::open_passkey("profile", &id, &prf, &ticket, selected).is_ok());
-        assert!(Vault::open_passkey("profile", &id, &random_array::<32>(), &ticket, selected).is_err());
-        assert!(Vault::open_passkey("profile", b"another credential", &prf, &ticket, selected).is_err());
+        assert!(
+            Vault::open_passkey("profile", &id, &random_array::<32>(), &ticket, selected).is_err()
+        );
+        assert!(
+            Vault::open_passkey("profile", b"another credential", &prf, &ticket, selected).is_err()
+        );
     }
 }

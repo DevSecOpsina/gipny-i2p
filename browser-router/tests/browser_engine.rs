@@ -274,7 +274,8 @@ fn passkey_enrollment_descriptor_and_open() {
     // Wrong PRF must be rejected
     let wrong_prf = [0x88u8; 32];
     assert!(
-        BrowserEngine::open_passkey(profile, &credential_id, &wrong_prf, &ticket, &slot_a, &[]).is_err(),
+        BrowserEngine::open_passkey(profile, &credential_id, &wrong_prf, &ticket, &slot_a, &[])
+            .is_err(),
         "wrong passkey PRF must fail"
     );
 

@@ -1,3 +1,19 @@
+diff --git a/emissary-cli/src/config.rs b/emissary-cli/src/config.rs
+index 42898d3..6b6dcd3 100644
+--- a/emissary-cli/src/config.rs
++++ b/emissary-cli/src/config.rs
+@@ -67,9 +67,9 @@ pub struct TunnelConfig {
+ impl Default for TunnelConfig {
+     fn default() -> Self {
+         Self {
+-            inbound_len: 3,
++            inbound_len: 2,
+             inbound_count: 2,
+-            outbound_len: 3,
++            outbound_len: 2,
+             outbound_count: 2,
+         }
+     }
 diff --git a/emissary-core/Cargo.toml b/emissary-core/Cargo.toml
 index b9a3cf3..2ccc0a9 100644
 --- a/emissary-core/Cargo.toml
@@ -897,7 +913,7 @@ index 488d668..6e5fa24 100644
      type UdpSocket: UdpSocket;
      type TcpListener: TcpListener<Self::TcpStream>;
 diff --git a/emissary-core/src/sam/mod.rs b/emissary-core/src/sam/mod.rs
-index cd3b4a4..8d613f9 100644
+index cd3b4a4..00de69c 100644
 --- a/emissary-core/src/sam/mod.rs
 +++ b/emissary-core/src/sam/mod.rs
 @@ -74,6 +74,163 @@ pub use {
@@ -971,8 +987,8 @@ index cd3b4a4..8d613f9 100644
 +
 +    impl<R: Runtime> ClientHandle<R> {
 +        // Application policy, independent of upstream exploratory defaults.
-+        pub const INBOUND_HOPS: usize = 3;
-+        pub const OUTBOUND_HOPS: usize = 3;
++        pub const INBOUND_HOPS: usize = 2;
++        pub const OUTBOUND_HOPS: usize = 2;
 +
 +        pub(crate) fn new(netdb: NetDbHandle, tunnels: TunnelManagerHandle, profiles: ProfileStorage<R>, events: EventHandle<R>) -> Self {
 +            Self { netdb, tunnels, profiles, events }

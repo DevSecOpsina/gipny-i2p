@@ -759,29 +759,54 @@ mod implementation {
             slot_b: &[u8],
         ) -> Result<BrowserEngine, JsValue> {
             let newest_bytes = newest([slot_a, slot_b]).map_err(|e| JsValue::from_str(&e))?;
-            let (vault, plaintext) = Vault::open_passkey(profile, credential_id, prf, ticket, newest_bytes)
-                .map_err(|e| JsValue::from_str(&e))?;
+            let (vault, plaintext) =
+                Vault::open_passkey(profile, credential_id, prf, ticket, newest_bytes)
+                    .map_err(|e| JsValue::from_str(&e))?;
 
             Self::from_opened(profile, vault, &plaintext)
         }
 
-        pub fn open_pin(profile: &str, pin: &str, ticket: &[u8], a: &[u8], b: &[u8]) -> Result<BrowserEngine, JsValue> {
+        pub fn open_pin(
+            profile: &str,
+            pin: &str,
+            ticket: &[u8],
+            a: &[u8],
+            b: &[u8],
+        ) -> Result<BrowserEngine, JsValue> {
             let bytes = newest([a, b]).map_err(|e| JsValue::from_str(&e))?;
-            let (vault, plaintext) = Vault::open_pin(profile, pin, ticket, bytes).map_err(|e| JsValue::from_str(&e))?;
+            let (vault, plaintext) =
+                Vault::open_pin(profile, pin, ticket, bytes).map_err(|e| JsValue::from_str(&e))?;
             Self::from_opened(profile, vault, &plaintext)
         }
 
         pub fn quick_tickets(&self) -> Result<String, JsValue> {
-            let data = self.inner.borrow().committed_state()?.vault.quick_tickets().map_err(|e| JsValue::from_str(&e))?;
+            let data = self
+                .inner
+                .borrow()
+                .committed_state()?
+                .vault
+                .quick_tickets()
+                .map_err(|e| JsValue::from_str(&e))?;
             serde_json::to_string(&data).map_err(|_| JsValue::from_str("ticket serialization"))
         }
 
         pub fn enroll_pin(&self, pin: &str) -> Result<(), JsValue> {
-            self.inner.borrow_mut().active_candidate_mut()?.state.vault.enroll_pin(pin).map_err(|e| JsValue::from_str(&e))
+            self.inner
+                .borrow_mut()
+                .active_candidate_mut()?
+                .state
+                .vault
+                .enroll_pin(pin)
+                .map_err(|e| JsValue::from_str(&e))
         }
 
         pub fn verify_pin(&self, pin: &str, ticket: &[u8]) -> Result<(), JsValue> {
-            self.inner.borrow().committed_state()?.vault.verify_pin(pin, ticket).map_err(|e| JsValue::from_str(&e))
+            self.inner
+                .borrow()
+                .committed_state()?
+                .vault
+                .verify_pin(pin, ticket)
+                .map_err(|e| JsValue::from_str(&e))
         }
 
         /// Inspects slotA / slotB, chooses newest valid record, and returns passkey descriptors as JSON:

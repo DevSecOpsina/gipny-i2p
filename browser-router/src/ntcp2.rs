@@ -188,9 +188,7 @@ pub fn freshest_endpoints(candidates: &[Ranked], limit: usize) -> Vec<usize> {
     let mut endpoints = HashSet::new();
     order
         .into_iter()
-        .filter(|&i| {
-            hashes.insert(&candidates[i].hash) && endpoints.insert(candidates[i].address)
-        })
+        .filter(|&i| hashes.insert(&candidates[i].hash) && endpoints.insert(candidates[i].address))
         .take(limit)
         .collect()
 }
