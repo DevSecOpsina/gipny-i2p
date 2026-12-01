@@ -6,3 +6,6 @@
 	path = third_party/i2pd-android
 	url = https://github.com/PurpleI2P/i2pd-android.git
 	branch = master
+	# vendored NDK deps (openssl/boost/miniupnp/ifaddrs) are transient build
+	# downloads; never treat them as project source.
+	ignore = untracked
