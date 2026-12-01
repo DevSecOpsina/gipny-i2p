@@ -192,6 +192,10 @@ STARTUP_WAIT = 300 + 30 + 300 + 30
 # unblock, the receipt's fifth attempt was due 9 s after a single 300 s budget).
 RESEND_WAIT = 120 + 2 * (90 + 60 + 60) + 60
 RECEIPT_WAIT = 2 * (90 + 60 + 60) + 60
+# A 5 MiB transfer can plateau while tail parts wait out fileRto (30-120 s)
+# before the sender names them again, and that resend still needs one full
+# delivery attempt. The old flat 300 s cut that recovery short.
+FILE_SAVE_WAIT = 300 + 120 + (90 + 60 + 60)
 
 
 def ready(cdp):
@@ -451,9 +455,9 @@ def main():
             # without downloading the file or prematurely reporting delivery.
             introduction = evaluate(alice, '(async()=>{const data=new Uint8Array(262151).fill(73);return __coreCall("send_message",{contactId:' + str(alice_contact) + ',body:"",browserFiles:[new File([data],"introduction.bin")],ttlSecs:null,replyTo:null})})()')
             watched['introduction sender'] = (alice, introduction)
-            wait_for(lambda: any(c['sign_pk'] == alice_card['sign_pk'] and c['request'] == 'incoming' for c in rpc(bob, 'list_contacts')), 150, 'incoming contact request with a file')
+            wait_for(lambda: any(c['sign_pk'] == alice_card['sign_pk'] and c['request'] == 'incoming' for c in rpc(bob, 'list_contacts')), RECEIPT_WAIT, 'incoming contact request with a file')
             bob_contact = next(c['id'] for c in rpc(bob, 'list_contacts') if c['sign_pk'] == alice_card['sign_pk'])
-            wait_for(lambda: any(row['body'] == '' for row in rpc(bob, 'list_messages', contactId=bob_contact)), 120, 'file-only introduction retained')
+            wait_for(lambda: any(row['body'] == '' for row in rpc(bob, 'list_messages', contactId=bob_contact)), RECEIPT_WAIT, 'file-only introduction retained')
             received_intro = next(row['id'] for row in rpc(bob, 'list_messages', contactId=bob_contact) if row['body'] == '')
             watched['introduction receiver'] = (bob, received_intro)
             # The UI-facing status of an offer held until acceptance is
@@ -463,18 +467,18 @@ def main():
             if any(row['id'] == introduction and row['delivered'] for row in rpc(alice, 'list_messages', contactId=alice_contact)):
                 raise RuntimeError('unaccepted introduction was acknowledged')
             rpc(bob, 'accept_contact_request', id=bob_contact)
-            wait_for(lambda: len(rpc(bob, 'list_attachments', messageId=received_intro)) == 1, 180, 'file-only request received after acceptance')
-            wait_for(lambda: any(row['id'] == introduction and row['delivered'] for row in rpc(alice, 'list_messages', contactId=alice_contact)), 120, 'accepted introduction receipt')
-            wait_for(lambda: files_complete(alice, introduction), 120, 'accepted introduction final file receipt')
+            wait_for(lambda: len(rpc(bob, 'list_attachments', messageId=received_intro)) == 1, RECEIPT_WAIT, 'file-only request received after acceptance')
+            wait_for(lambda: any(row['id'] == introduction and row['delivered'] for row in rpc(alice, 'list_messages', contactId=alice_contact)), RECEIPT_WAIT, 'accepted introduction receipt')
+            wait_for(lambda: files_complete(alice, introduction), RECEIPT_WAIT, 'accepted introduction final file receipt')
             receipt['assertions'].append('file-only contact request retains bounded offer without file allocation or content ACK, then resumes after acceptance')
             first = rpc(alice, 'send_message', contactId=alice_contact, body='browser live alpha', attachments=[], ttlSecs=None, replyTo=None)
-            wait_for(lambda: any(row['body'] == 'browser live alpha' for row in rpc(bob, 'list_messages', contactId=bob_contact)), 150, 'Alice to Bob decrypted message')
-            wait_for(lambda: any(row['id'] == first and row['delivered'] for row in rpc(alice, 'list_messages', contactId=alice_contact)), 120, 'authenticated end-to-end receipt')
+            wait_for(lambda: any(row['body'] == 'browser live alpha' for row in rpc(bob, 'list_messages', contactId=bob_contact)), RECEIPT_WAIT, 'Alice to Bob decrypted message')
+            wait_for(lambda: any(row['id'] == first and row['delivered'] for row in rpc(alice, 'list_messages', contactId=alice_contact)), RECEIPT_WAIT, 'authenticated end-to-end receipt')
             reply = rpc(bob, 'send_message', contactId=bob_contact, body='browser live beta', attachments=[dict(name='hello.txt', data='aGVsbG8=')], ttlSecs=None, replyTo=None)
-            wait_for(lambda: any(row['body'] == 'browser live beta' for row in rpc(alice, 'list_messages', contactId=alice_contact)), 120, 'Bob to Alice ratchet reply')
-            wait_for(lambda: any(row['id'] == reply and row['delivered'] for row in rpc(bob, 'list_messages', contactId=bob_contact)), 120, 'reply receipt')
+            wait_for(lambda: any(row['body'] == 'browser live beta' for row in rpc(alice, 'list_messages', contactId=alice_contact)), RECEIPT_WAIT, 'Bob to Alice ratchet reply')
+            wait_for(lambda: any(row['id'] == reply and row['delivered'] for row in rpc(bob, 'list_messages', contactId=bob_contact)), RECEIPT_WAIT, 'reply receipt')
             received_reply = next(row for row in rpc(alice, 'list_messages', contactId=alice_contact) if row['body'] == 'browser live beta')
-            wait_for(lambda: len(rpc(alice, 'list_attachments', messageId=received_reply['id'])) == 1, 150, 'verified attachment saved in OPFS')
+            wait_for(lambda: len(rpc(alice, 'list_attachments', messageId=received_reply['id'])) == 1, RECEIPT_WAIT, 'verified attachment saved in OPFS')
             attachments = rpc(alice, 'list_attachments', messageId=received_reply['id'])
             if len(attachments) != 1 or attachments[0]['name'] != 'hello.txt':
                 raise RuntimeError('attachment metadata did not survive delivery')
@@ -502,7 +506,7 @@ def main():
                 receipt['assertions'].append('bidirectional microphone frames and frame acknowledgements through production I2P routers')
             large_size = 5 * 1024 * 1024 + 19
             large_id = evaluate(bob, '(async()=>{const data=new Uint8Array(' + str(large_size) + ');for(let i=0;i<data.length;i++)data[i]=i%251;return __coreCall("send_message",{contactId:' + str(bob_contact) + ',body:"multipart fixture",browserFiles:[new File([data],"fixture.bin")],ttlSecs:null,replyTo:null})})()')
-            wait_for(lambda: any(row['body'] == 'multipart fixture' for row in rpc(alice, 'list_messages', contactId=alice_contact)), 150, 'multipart offer delivered')
+            wait_for(lambda: any(row['body'] == 'multipart fixture' for row in rpc(alice, 'list_messages', contactId=alice_contact)), RECEIPT_WAIT, 'multipart offer delivered')
             incoming_large = next(row for row in rpc(alice, 'list_messages', contactId=alice_contact) if row['body'] == 'multipart fixture')['id']
             watched['large sender'], watched['large receiver'] = (bob, large_id), (alice, incoming_large)
             # Live throughput varies widely on CI: sample how far the parts got.
@@ -514,13 +518,13 @@ def main():
                     print('MESSENGER_PROGRESS large file', json.dumps(samples[-1]), flush=True)
                 return len(rpc(alice, 'list_attachments', messageId=incoming_large)) == 1
             sampled_from = time.monotonic()
-            wait_for(large_saved, 300, 'multipart file verified and saved')
+            wait_for(large_saved, FILE_SAVE_WAIT, 'multipart file verified and saved')
             large_attachment = rpc(alice, 'list_attachments', messageId=incoming_large)[0]
             expected_digest = hashlib.sha256(bytes(i % 251 for i in range(large_size))).hexdigest()
             actual_digest = evaluate(alice, '(async()=>{const text=await __coreCall("load_attachment",{attachmentId:' + str(large_attachment['id']) + '});const bytes=Uint8Array.from(atob(text),c=>c.charCodeAt(0));return [...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))].map(b=>b.toString(16).padStart(2,"0")).join("")})()')
             if actual_digest != expected_digest:
                 raise RuntimeError('multipart attachment hash mismatch')
-            wait_for(lambda: files_complete(bob, large_id), 120, 'final file receipt')
+            wait_for(lambda: files_complete(bob, large_id), RECEIPT_WAIT, 'final file receipt')
             receipt['assertions'].append('5 MiB attachment exceeds old per-message/profile limits; streaming OPFS storage and end-to-end SHA256/final receipt')
             stream_result = evaluate(alice, '(async()=>{const info=await __coreCall("attachment_download_info",{attachmentId:' + str(large_attachment['id']) + '});const reg=await navigator.serviceWorker.ready;const channel=new MessageChannel();const token=crypto.randomUUID();let pulls=0;const ready=new Promise((resolve,reject)=>{channel.port1.onmessage=async e=>{if(e.data.ready)resolve(true);else if(e.data.error)reject(new Error(e.data.error));else if(Number.isInteger(e.data.pull)){pulls++;const bytes=await __coreCall("attachment_part",{attachmentId:' + str(large_attachment['id']) + ',index:e.data.pull});channel.port1.postMessage({index:e.data.pull,bytes},[bytes.buffer])}}});reg.active.postMessage({kind:"gipny-download",token,...info},[channel.port2]);await ready;const url=new URL("__gipny_download/"+token,reg.scope);const response=await fetch(url);const bytes=await response.arrayBuffer();const digest=[...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))].map(b=>b.toString(16).padStart(2,"0")).join("");const replay=await fetch(url);channel.port1.close();return {digest,pulls,replay:replay.status,cached:!!(await caches.match(url))}})()')
             if stream_result['digest'] != expected_digest or stream_result['pulls'] != 27 or stream_result['replay'] != 404 or stream_result['cached']:
@@ -532,7 +536,7 @@ def main():
             if not outbound_blocked:
                 raise RuntimeError('blocked contact accepted an outgoing message')
             held = rpc(alice, 'send_message', contactId=alice_contact, body='held while blocked', attachments=[], ttlSecs=None, replyTo=None)
-            wait_for(lambda: any(row['id'] == held and row['sent'] for row in rpc(alice, 'list_messages', contactId=alice_contact)), 120, 'blocked mailbox deposit')
+            wait_for(lambda: any(row['id'] == held and row['sent'] for row in rpc(alice, 'list_messages', contactId=alice_contact)), RECEIPT_WAIT, 'blocked mailbox deposit')
             if any(row['body'] == 'held while blocked' for row in rpc(bob, 'list_messages', contactId=bob_contact)):
                 raise RuntimeError('blocked incoming contact entered history')
             rpc(bob, 'update_contact', id=bob_contact, name='Alice', trust=1)
@@ -638,8 +642,8 @@ def main():
             unlock_ui(bob, 'bob', password_b)
             wait_for(lambda: ready(alice) and ready(bob), STARTUP_WAIT + 30, 'both routers reconnect without application hosting')
             no_host = rpc(bob, 'send_message', contactId=bob_contact, body='delivery without application hosting', attachments=[], ttlSecs=None, replyTo=None)
-            wait_for(lambda: any(row['body'] == 'delivery without application hosting' for row in rpc(alice, 'list_messages', contactId=alice_contact)), 180, 'message received with application host stopped')
-            wait_for(lambda: any(row['id'] == no_host and row['delivered'] for row in rpc(bob, 'list_messages', contactId=bob_contact)), 120, 'end-to-end receipt without application hosting')
+            wait_for(lambda: any(row['body'] == 'delivery without application hosting' for row in rpc(alice, 'list_messages', contactId=alice_contact)), RECEIPT_WAIT, 'message received with application host stopped')
+            wait_for(lambda: any(row['id'] == no_host and row['delivered'] for row in rpc(bob, 'list_messages', contactId=bob_contact)), RECEIPT_WAIT, 'end-to-end receipt without application hosting')
             for client in clients:
                 rpc(client, 'vault_lock')
             receipt['assertions'].append('application host stopped: root navigation, cached WASM, decrypted history, two fresh routers, message and end-to-end receipt through independent transport using revalidated local bootstrap')
