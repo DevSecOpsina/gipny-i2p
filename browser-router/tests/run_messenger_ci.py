@@ -183,14 +183,17 @@ STARTUP_FAILURES = []
 # second start: what a person waits on a bad network before it gives up.
 STARTUP_WAIT = 300 + 30 + 300 + 30
 # After an unblock Alice may only re-encrypt once resendDelay(0) = 120 s has
-# passed (ui/src/browser-core/model.ts). One delivery attempt is bounded by the
-# 90 s connect deadline (browser-router/src/network.rs) plus two 60 s relay
-# answers (ui/src/browser-core/deadline.ts), and retryDelay() adds at most 60 s
-# before the next one. The receipt leg has no resend delay but the same bound,
-# so it gets its own deadline: a late receipt fails as "receipt late", not as a
-# retry that never happened (CI 2026-11-07: the letter arrived 158 s after the
-# unblock, the receipt's fifth attempt was due 9 s after a single 300 s budget).
-RESEND_WAIT = 120 + 2 * (90 + 60 + 60) + 60
+# passed (ui/src/browser-core/profiles/model.ts). One delivery attempt is
+# bounded by the 90 s connect deadline (browser-router/src/network.rs) plus two
+# 60 s relay answers (ui/src/browser-core/networking/deadline.ts), and
+# retryDelay() adds at most 60 s before the next one. Budget three attempts: a
+# live WebRTC run lost the second attempt's window with the old two-attempt
+# 600 s, while the same stage passed over WSS. The receipt leg has no resend
+# delay but the same bound, so it gets its own deadline: a late receipt fails as
+# "receipt late", not as a retry that never happened (CI 2026-11-07: the letter
+# arrived 158 s after the unblock, the receipt's fifth attempt was due 9 s after
+# a single 300 s budget).
+RESEND_WAIT = 120 + 3 * (90 + 60 + 60) + 2 * 60
 RECEIPT_WAIT = 2 * (90 + 60 + 60) + 60
 # A 5 MiB transfer can plateau while tail parts wait out fileRto (30-120 s)
 # before the sender names them again, and that resend still needs one full
