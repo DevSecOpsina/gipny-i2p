@@ -573,7 +573,11 @@ def main():
                 wait_for(lambda: any(row['body'] == 'durable offline outbox' for row in rpc(alice, 'list_messages', contactId=alice_contact)), end - time.monotonic(), 'offline outbox recovered recipient')
             finally:
                 recovery['recipient_wait_end'] = {'alice': recovery_metrics(alice), 'bob': recovery_metrics(bob)}
-            wait_for(lambda: any(row['id'] == offline and row['delivered'] for row in rpc(bob, 'list_messages', contactId=bob_contact)), 120, 'offline message delivery receipt')
+            # Alice republishes new tunnels after the password rotation, so the
+            # first delivery receipts ride the same backoff and relay bound as
+            # the post-unblock receipt; a flat 120 s deadline fails on a busy
+            # live network before that bound is spent.
+            wait_for(lambda: any(row['id'] == offline and row['delivered'] for row in rpc(bob, 'list_messages', contactId=bob_contact)), RECEIPT_WAIT, 'offline message delivery receipt')
             rows = rpc(alice, 'list_messages', contactId=alice_contact)
             if len([row for row in rows if row['body'] == 'durable offline outbox']) != 1:
                 raise RuntimeError('retry duplicated history')
