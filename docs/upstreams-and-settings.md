@@ -7,7 +7,8 @@
 
 | Компонент | Закреплённая ревизия / источник |
 |---|---|
-| i2pd desktop и Android library | `56958857c9f00b1de2cbbe55dd3a853310e608be` |
+| i2pd desktop (native router) | `1032656cda8ad1fc478850df1ba86865fa0a0a0c` (3.0.0-178-g1032656c, авто-пин e2e из прогона 46347177555) |
+| i2pd Android library (вложенный, через i2pd-android) | `56958857c9f00b1de2cbbe55dd3a853310e608be` (3.0.0.1) |
 | Android upstream build/dependencies | `df7e2420b6a5108caa7463bde420d3ab48ff2888` |
 | emissary для WASM | `620fb9debb0cbfd41de664ca5297c1deab8bd40b`, `browser-router/emissary-source.json` |
 | miniupnpc | 2.3.3/API 21, `2cb87d04034587bdb0f51549b3936e0d9e143bcb`, `i2p-embed/miniupnpc-source.json` |
@@ -16,7 +17,9 @@ i2pd сохраняет публичный patch очистки собствен
 `i2p-embed/patches/`: скрипт отказывается накладывать его на несовпадающий
 контекст. emissary сохраняет проверяемый client-only patch. miniupnpc содержит
 ограничения HTTP/SSDP и проверку источника Location; исходные и изменённые хеши
-записаны отдельно. Вложенный i2pd Android должен совпадать с desktop pin.
+записаны отдельно. Desktop-пин обновляет live e2e (`git add third_party/i2pd`),
+когда ревизия прошла все четыре сценария доставки; Android-пин ведётся
+отдельно через `i2pd-android` и не трогается этим механизмом.
 
 Нативный роутер: NTCP2 и SSU2 включены, подпись reseed обязательна, SAM/локальные
 прокси/веб-консоль выключены. [UPnP](upnp.md) управляется отдельным модулем,
@@ -46,12 +49,15 @@ TURN relay. Очереди и входящие кадры ограничены, 
 
 ## English
 
-Pinned release source snapshot: **2026-11-16**. The table above records desktop/Android
-i2pd, Android upstream, browser emissary and miniupnpc pins. Source updates do
-not prove successful builds or real-device delivery. Retain the public i2pd
-secret-buffer cleanup patch, emissary's client-only patch and miniupnpc's bounded
-HTTP/SSDP/origin validation; refuse mismatched patch contexts. Android's nested
-i2pd must match the desktop pin. Original and modified miniupnpc hashes are separate.
+Pinned release source snapshot: **2026-11-16** (desktop i2pd re-pinned by live
+e2e on 2026-11-30). The table above records desktop/Android i2pd, Android
+upstream, browser emissary and miniupnpc pins. Source updates do not prove
+successful builds or real-device delivery. Retain the public i2pd secret-buffer
+cleanup patch, emissary's client-only patch and miniupnpc's bounded
+HTTP/SSDP/origin validation; refuse mismatched patch contexts. The desktop pin is
+advanced by live e2e once a revision passes all four delivery scenarios; the
+Android pin follows `i2pd-android` separately and is not touched by that job.
+Original and modified miniupnpc hashes are separate.
 
 Native NTCP2/SSU2 and signed reseed are enabled; SAM/proxies/web console remain
 disabled. [UPnP](upnp.md) has an actual lifecycle manager. Bandwidth/share/transit
