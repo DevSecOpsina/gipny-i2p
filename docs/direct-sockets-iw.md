@@ -28,7 +28,7 @@ libdweb-эксперимент Nightly/DevEdition, в релизе его нет
 | JS-глюк окна/воркера | `ui/src/browser-core/networking/rtc-transport.ts`, `worker.ts`, `client.ts` | WebRTC `MessagePort` + `signal: WebSocket` | новый `raw-sockets.ts` (сокет → byte streams) |
 | Конфиг | `ui/src/browser-core/networking/config.ts`, `scripts/prepare-browser-config.py` | `transport: wss\|webrtc`, обязательны `forwarder_url`+`capability` | + `transport: raw`, `forwarder_url`/`capability` опциональны при `raw` |
 | Упаковка | `ui/vite.browser.config.ts`, `browser.webmanifest` | обычная PWA | IWA (Chromium) / native companion (Firefox, Safari) |
-| i2phone | `scripts/build_browser_router.py`, `ui/` | строит router с патчами, конфиг-карта | наследует `raw`, своя упаковка |
+| i2phone | сборка роутера в i2phone (`build_browser_router.py`) | строит router с патчами, конфиг-карта | наследует `raw`, своя упаковка |
 
 ## 3. Raw-сокеты по браузерам (названия разные, суть одна)
 
@@ -145,7 +145,7 @@ libdweb-эксперимент Nightly/DevEdition, в релизе его нет
 
 ### Шаг F — i2phone
 
-1. `scripts/build_browser_router.py` уже собирает тот же router → `raw` приедет
+1. i2phone собирает тот же router своим `build_browser_router.py` → `raw` приедет
    после Шага A.
 2. Своя упаковка i2phone UI (IWA/extension/native), конфиг `snapshot_url` +
    `snapshot_sha256` вместо `forwarder_url` на карте; отдельный identity/key.
