@@ -745,6 +745,18 @@ test('persisted network configuration is revalidated, including transport policy
   ]) assert.throws(() => ui.validateNetworkConfiguration({ ...good, ...bad }));
 });
 
+test('raw transport accepts a snapshot only and rejects a forwarder or capability', () => {
+  const snapshot = 'https://peers.example.test/current.tar.gz';
+  const sha = 'a'.repeat(64);
+  const raw = ui.validateNetworkConfiguration({ snapshot_url: snapshot, snapshot_sha256: sha, transport: 'raw' });
+  assert.equal(raw.config.transport, 'raw');
+  assert.equal(raw.config.forwarder_url, undefined);
+  assert.equal(raw.config.capability, undefined);
+  assert.equal(raw.rtc, null);
+  assert.throws(() => ui.validateNetworkConfiguration({ snapshot_url: snapshot, snapshot_sha256: sha, transport: 'raw', forwarder_url: 'wss://bridge.example.test/stream' }));
+  assert.throws(() => ui.validateNetworkConfiguration({ snapshot_url: snapshot, snapshot_sha256: sha, transport: 'raw', capability: 'b'.repeat(43) }));
+});
+
 // ---- Large-file delivery, replay records and automatic letters ----
 
 function outgoingFixture(parts = 20, peers = ['02'.repeat(32)]) {

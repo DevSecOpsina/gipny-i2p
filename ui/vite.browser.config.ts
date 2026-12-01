@@ -31,7 +31,7 @@ export default defineConfig(({ command }) => ({
       const generated = new Map<string, string | Uint8Array>([
         ['browser-icon.svg', readFileSync(new URL('../core/icons/icon.svg', import.meta.url))],
         ['browser-icon-256.png', readFileSync(new URL('../core/icons/128x128@2x.png', import.meta.url))],
-        ['browser.webmanifest', JSON.stringify({ id: './browser.html', name: 'Gipny', short_name: 'Gipny', start_url: './browser.html', scope: './', display: 'standalone', background_color: '#10151d', theme_color: '#10151d', related_applications: [{ platform: 'android_app', id: 'app.gipny' }], icons: [{ src: 'browser-icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }, { src: 'browser-icon-256.png', sizes: '256x256', type: 'image/png', purpose: 'any' }] })],
+        ['browser.webmanifest', JSON.stringify({ id: './browser.html', name: 'Gipny', short_name: 'Gipny', start_url: './browser.html', scope: './', display: 'standalone', background_color: '#10151d', theme_color: '#10151d', related_applications: [{ platform: 'android_app', id: 'app.gipny' }], icons: [{ src: 'browser-icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }, { src: 'browser-icon-256.png', sizes: '256x256', type: 'image/png', purpose: 'any' }], permissions_policy: { 'direct-sockets': ['self'], 'cross-origin-isolated': ['self'] } })],
       ]);
       for (const [fileName, source] of generated) this.emitFile({ type: 'asset', fileName, source });
       const publicFiles = ['theme-init.js', 'avatars.webp', 'notify.wav', 'sounds/success.wav'];

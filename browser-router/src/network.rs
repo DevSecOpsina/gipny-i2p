@@ -51,8 +51,10 @@ fn bincode_options() -> impl bincode::Options {
 struct ConfigDto {
     snapshot_url: String,
     snapshot_sha256: String,
-    forwarder_url: String,
-    capability: String,
+    #[serde(default)]
+    forwarder_url: Option<String>,
+    #[serde(default)]
+    capability: Option<String>,
     #[serde(default = "default_transport")]
     transport: String,
 }
@@ -64,6 +66,10 @@ fn default_transport() -> String {
 fn validate_config(config_json: &str) -> Result<ConfigDto, String> {
     let cfg: ConfigDto =
         serde_json::from_str(config_json).map_err(|e| format!("invalid config JSON: {e}"))?;
+
+    if !matches!(cfg.transport.as_str(), "wss" | "webrtc" | "raw") {
+        return Err("unknown browser transport".into());
+    }
 
     let snap_url =
         url::Url::parse(&cfg.snapshot_url).map_err(|_| "invalid snapshot URL".to_string())?;
@@ -86,8 +92,20 @@ fn validate_config(config_json: &str) -> Result<ConfigDto, String> {
         return Err("snapshot SHA256 must contain 64 hex digits".into());
     }
 
-    let fwd_url =
-        url::Url::parse(&cfg.forwarder_url).map_err(|_| "invalid forwarder URL".to_string())?;
+    if cfg.transport == "raw" {
+        // Direct Sockets: the browser opens TCP itself, so a forwarder or
+        // capability would be silently ignored. Reject them explicitly.
+        if cfg.forwarder_url.is_some() || cfg.capability.is_some() {
+            return Err("raw transport must not configure a forwarder or capability".into());
+        }
+        return Ok(cfg);
+    }
+
+    let fwd = cfg
+        .forwarder_url
+        .as_deref()
+        .ok_or_else(|| "missing forwarder URL".to_string())?;
+    let fwd_url = url::Url::parse(fwd).map_err(|_| "invalid forwarder URL".to_string())?;
     let fwd_loopback = matches!(
         fwd_url.host_str(),
         Some("localhost" | "127.0.0.1" | "[::1]")
@@ -102,9 +120,12 @@ fn validate_config(config_json: &str) -> Result<ConfigDto, String> {
         return Err("forwarder credentials and fragments are not supported".into());
     }
 
-    if cfg.capability.len() != 43
-        || !cfg
-            .capability
+    let cap = cfg
+        .capability
+        .as_deref()
+        .ok_or_else(|| "missing capability".to_string())?;
+    if cap.len() != 43
+        || !cap
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     {
@@ -430,8 +451,8 @@ impl BrowserNetwork {
         let config = validate_config(config_json).map_err(|e| JsValue::from_str(&e))?;
 
         crate::socket::configure_transport(
-            &config.forwarder_url,
-            &config.capability,
+            config.forwarder_url.as_deref().unwrap_or(""),
+            config.capability.as_deref().unwrap_or(""),
             &config.transport,
         )
         .map_err(JsValue::from_str)?;
@@ -571,7 +592,10 @@ impl BrowserNetwork {
             Either::Left((Ok(res), _)) => res,
             Either::Left((Err(e), _)) => {
                 drop(scope);
-                let sanitized = e.replace(&config.capability, "[REDACTED]");
+                let sanitized = config
+                    .capability
+                    .as_deref()
+                    .map_or_else(|| e.clone(), |cap| e.replace(cap, "[REDACTED]"));
                 emit_boot(on_event_ref, "router", "failed", &sanitized);
                 return Err(JsValue::from_str(&sanitized));
             }
@@ -987,5 +1011,32 @@ mod tests {
         assert_eq!(active.load(Ordering::SeqCst), 0);
         assert!(JsFuture::from(stream.read_frame()).await.is_err());
         // The wrapper deliberately remains alive until the end of this test.
+    }
+
+    #[wasm_bindgen_test]
+    fn raw_transport_accepts_snapshot_only_and_rejects_forwarder() {
+        let sha = "9c3d1e7baf399c4fbd4dee36fe5825a48dfe392492a4419e9a82eba2dd03ebbf";
+        let snap = "https://seeds.example/snapshot.tar.gz";
+        let raw = validate_config(&format!(
+            r#"{{"snapshot_url":"{snap}","snapshot_sha256":"{sha}","transport":"raw"}}"#
+        ));
+        assert!(raw.is_ok(), "raw config rejected: {:?}", raw.err());
+
+        let with_forwarder = validate_config(&format!(
+            r#"{{"snapshot_url":"{snap}","snapshot_sha256":"{sha}","transport":"raw","forwarder_url":"wss://bridge.example/stream","capability":"{}"}}"#,
+            "A".repeat(43)
+        ));
+        assert!(with_forwarder.is_err());
+
+        let wss = validate_config(&format!(
+            r#"{{"snapshot_url":"{snap}","snapshot_sha256":"{sha}","forwarder_url":"wss://bridge.example/stream","capability":"{}","transport":"wss"}}"#,
+            "A".repeat(43)
+        ));
+        assert!(wss.is_ok(), "wss config rejected: {:?}", wss.err());
+
+        let wss_missing = validate_config(&format!(
+            r#"{{"snapshot_url":"{snap}","snapshot_sha256":"{sha}","transport":"wss"}}"#
+        ));
+        assert!(wss_missing.is_err());
     }
 }

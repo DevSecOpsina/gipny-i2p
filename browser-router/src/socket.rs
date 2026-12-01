@@ -34,6 +34,9 @@ const IO_TIMEOUT_MS: f64 = 30_000.0;
 
 thread_local! {
     static FORWARDER: RefCell<Option<(url::Url, Option<String>, bool)>> = const { RefCell::new(None) };
+    /// `transport: "raw"` opens a Direct Sockets TCP connection straight to the
+    /// peer's NTCP2 address; no forwarder URL or capability is configured.
+    static RAW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Authenticate through a WebSocket subprotocol, keeping the capability out of
@@ -81,15 +84,22 @@ pub(crate) fn configure_transport(
     capability: &str,
     transport: &str,
 ) -> Result<(), &'static str> {
-    if !matches!(transport, "wss" | "webrtc") {
-        return Err("unknown browser transport");
-    }
-    configure_forwarder_authenticated(endpoint, capability)?;
-    FORWARDER.with(|value| {
-        if let Some((_, _, rtc)) = value.borrow_mut().as_mut() {
-            *rtc = transport == "webrtc";
+    match transport {
+        "wss" | "webrtc" => {
+            configure_forwarder_authenticated(endpoint, capability)?;
+            FORWARDER.with(|value| {
+                if let Some((_, _, rtc)) = value.borrow_mut().as_mut() {
+                    *rtc = transport == "webrtc";
+                }
+            });
         }
-    });
+        "raw" => {
+            // Direct Sockets: the browser opens TCP itself, so there is no
+            // forwarder endpoint or capability to validate.
+            RAW.with(|value| value.set(true));
+        }
+        _ => return Err("unknown browser transport"),
+    }
     Ok(())
 }
 
@@ -117,58 +127,90 @@ extern "C" {
     fn rtc_close(this: &RtcSocket) -> Result<(), JsValue>;
 }
 
+#[wasm_bindgen]
+extern "C" {
+    #[derive(Clone)]
+    type RawSocket;
+    #[wasm_bindgen(catch, js_namespace = globalThis, js_name = gipnyRawSocket)]
+    fn create_raw_socket(endpoint: &str) -> Result<RawSocket, JsValue>;
+    #[wasm_bindgen(method, setter, js_name = onopen)]
+    fn raw_onopen(this: &RawSocket, value: Option<&js_sys::Function>);
+    #[wasm_bindgen(method, setter, js_name = onmessage)]
+    fn raw_onmessage(this: &RawSocket, value: Option<&js_sys::Function>);
+    #[wasm_bindgen(method, setter, js_name = onerror)]
+    fn raw_onerror(this: &RawSocket, value: Option<&js_sys::Function>);
+    #[wasm_bindgen(method, setter, js_name = onclose)]
+    fn raw_onclose(this: &RawSocket, value: Option<&js_sys::Function>);
+    #[wasm_bindgen(method, getter, js_name = bufferedAmount)]
+    fn raw_buffered(this: &RawSocket) -> u32;
+    #[wasm_bindgen(method, catch, js_name = send)]
+    fn raw_send(this: &RawSocket, bytes: &[u8]) -> Result<(), JsValue>;
+    #[wasm_bindgen(method, catch, js_name = close)]
+    fn raw_close(this: &RawSocket) -> Result<(), JsValue>;
+}
+
 #[derive(Clone)]
 enum TransportSocket {
     Ws(WebSocket),
     Rtc(RtcSocket),
+    Raw(RawSocket),
 }
 impl TransportSocket {
     fn set_onopen(&self, f: Option<&js_sys::Function>) {
         match self {
             Self::Ws(s) => s.set_onopen(f),
             Self::Rtc(s) => s.rtc_onopen(f),
+            Self::Raw(s) => s.raw_onopen(f),
         }
     }
     fn set_onmessage(&self, f: Option<&js_sys::Function>) {
         match self {
             Self::Ws(s) => s.set_onmessage(f),
             Self::Rtc(s) => s.rtc_onmessage(f),
+            Self::Raw(s) => s.raw_onmessage(f),
         }
     }
     fn set_onerror(&self, f: Option<&js_sys::Function>) {
         match self {
             Self::Ws(s) => s.set_onerror(f),
             Self::Rtc(s) => s.rtc_onerror(f),
+            Self::Raw(s) => s.raw_onerror(f),
         }
     }
     fn set_onclose(&self, f: Option<&js_sys::Function>) {
         match self {
             Self::Ws(s) => s.set_onclose(f),
             Self::Rtc(s) => s.rtc_onclose(f),
+            Self::Raw(s) => s.raw_onclose(f),
         }
     }
     fn close(&self) -> Result<(), JsValue> {
         match self {
             Self::Ws(s) => s.close(),
             Self::Rtc(s) => s.rtc_close(),
+            Self::Raw(s) => s.raw_close(),
         }
     }
     fn protocol(&self) -> String {
         match self {
             Self::Ws(s) => s.protocol(),
             Self::Rtc(s) => s.rtc_protocol(),
+            // A raw TCP connection has no WebSocket subprotocol.
+            Self::Raw(_) => String::new(),
         }
     }
     fn buffered_amount(&self) -> u32 {
         match self {
             Self::Ws(s) => s.buffered_amount(),
             Self::Rtc(s) => s.rtc_buffered(),
+            Self::Raw(s) => s.raw_buffered(),
         }
     }
     fn send_with_u8_array(&self, bytes: &[u8]) -> Result<(), JsValue> {
         match self {
             Self::Ws(s) => s.send_with_u8_array(bytes),
             Self::Rtc(s) => s.rtc_send(bytes),
+            Self::Raw(s) => s.raw_send(bytes),
         }
     }
 }
@@ -289,24 +331,40 @@ impl TcpStream for BrowserTcpStream {
     fn connect(address: SocketAddr) -> impl Future<Output = Option<Self>> + Send {
         // Start JS work synchronously; the returned future captures only a
         // oneshot receiver, not a WebSocket, Closure, Rc or JS timer.
-        let endpoint = FORWARDER.with(|v| v.borrow().clone());
         let (reply, result) = oneshot::channel();
-        // The forwarder refuses these ports too; failing locally avoids a
-        // pointless bridge request for a RouterInfo that names a service port.
-        let endpoint = endpoint.filter(|_| crate::ntcp2::is_allowed_ntcp2_port(address.port()));
-        if let Some((mut endpoint, protocol, rtc)) = endpoint {
-            // Do not allow a configured query to shadow the selected target.
-            let query: Vec<_> = endpoint
-                .query_pairs()
-                .filter(|(k, _)| k != "target")
-                .map(|(k, v)| (k.into_owned(), v.into_owned()))
-                .collect();
-            endpoint.set_query(None);
-            endpoint
-                .query_pairs_mut()
-                .extend_pairs(query)
-                .append_pair("target", &address.to_string());
-            crate::tasks::spawn_local(run_socket(endpoint.into(), protocol, rtc, reply));
+        let raw = RAW.with(|v| v.get());
+        if raw {
+            // Direct Sockets: connect straight to the peer's NTCP2 address. The
+            // same port policy guards against a poisoned RouterInfo naming a
+            // service port.
+            if crate::ntcp2::is_allowed_ntcp2_port(address.port()) {
+                crate::tasks::spawn_local(run_socket(
+                    address.to_string(),
+                    None,
+                    false,
+                    true,
+                    reply,
+                ));
+            }
+        } else {
+            let endpoint = FORWARDER.with(|v| v.borrow().clone());
+            // The forwarder refuses these ports too; failing locally avoids a
+            // pointless bridge request for a RouterInfo that names a service port.
+            let endpoint = endpoint.filter(|_| crate::ntcp2::is_allowed_ntcp2_port(address.port()));
+            if let Some((mut endpoint, protocol, rtc)) = endpoint {
+                // Do not allow a configured query to shadow the selected target.
+                let query: Vec<_> = endpoint
+                    .query_pairs()
+                    .filter(|(k, _)| k != "target")
+                    .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                    .collect();
+                endpoint.set_query(None);
+                endpoint
+                    .query_pairs_mut()
+                    .extend_pairs(query)
+                    .append_pair("target", &address.to_string());
+                crate::tasks::spawn_local(run_socket(endpoint.into(), protocol, rtc, false, reply));
+            }
         }
         async move { result.await.ok().flatten() }
     }
@@ -511,15 +569,22 @@ async fn run_socket(
     endpoint: String,
     protocol: Option<String>,
     rtc: bool,
+    raw: bool,
     reply: oneshot::Sender<Option<BrowserTcpStream>>,
 ) {
-    let socket = match (rtc, protocol.as_deref()) {
-        (true, Some(protocol)) => create_rtc_socket(&endpoint, protocol).map(TransportSocket::Rtc),
-        (true, None) => return,
-        (false, Some(protocol)) => {
-            WebSocket::new_with_str(&endpoint, protocol).map(TransportSocket::Ws)
+    let socket = if raw {
+        create_raw_socket(&endpoint).map(TransportSocket::Raw)
+    } else {
+        match (rtc, protocol.as_deref()) {
+            (true, Some(protocol)) => {
+                create_rtc_socket(&endpoint, protocol).map(TransportSocket::Rtc)
+            }
+            (true, None) => return,
+            (false, Some(protocol)) => {
+                WebSocket::new_with_str(&endpoint, protocol).map(TransportSocket::Ws)
+            }
+            (false, None) => WebSocket::new(&endpoint).map(TransportSocket::Ws),
         }
-        (false, None) => WebSocket::new(&endpoint).map(TransportSocket::Ws),
     };
     let Ok(ws) = socket else {
         return;
@@ -612,7 +677,7 @@ async fn run_socket(
         terminal: terminal.clone(),
     };
 
-    let timeout = gloo_timers::future::TimeoutFuture::new(if rtc { 30_000 } else { 10_000 });
+    let timeout = gloo_timers::future::TimeoutFuture::new(if rtc || raw { 30_000 } else { 10_000 });
     if !matches!(
         futures::future::select(opened_rx, timeout).await,
         futures::future::Either::Left((Ok(true), _))

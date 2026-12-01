@@ -9,17 +9,29 @@ export type NetworkConfiguration = { config: Record<string, string>; rtc: RtcSet
 export function validateNetworkConfiguration(value: unknown): NetworkConfiguration {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid browser configuration');
   const raw = value as Record<string, unknown>;
-  const fields = ['snapshot_url', 'snapshot_sha256', 'forwarder_url', 'capability'];
+  const transport = raw.transport ?? 'wss';
+  if (transport !== 'wss' && transport !== 'webrtc' && transport !== 'raw') throw new Error('Invalid browser transport');
+  const fields = ['snapshot_url', 'snapshot_sha256'];
   if (fields.some(field => typeof raw[field] !== 'string' || (raw[field] as string).length > 4096)) throw new Error('Invalid browser network configuration');
-  const config = Object.fromEntries(fields.map(field => [field, raw[field] as string]));
+  const config: Record<string, string> = Object.fromEntries(fields.map(field => [field, raw[field] as string]));
   const snapshot = new URL(config.snapshot_url!);
-  const forwarder = new URL(config.forwarder_url!);
   const loopback = (url: URL): boolean => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if ((snapshot.protocol !== 'https:' && !(snapshot.protocol === 'http:' && loopback(snapshot))) || snapshot.username || snapshot.password || snapshot.hash) throw new Error('Invalid snapshot URL');
-  if ((forwarder.protocol !== 'wss:' && !(forwarder.protocol === 'ws:' && loopback(forwarder))) || forwarder.username || forwarder.password || forwarder.hash || forwarder.search) throw new Error('Invalid forwarder URL');
-  if (!/^[0-9a-f]{64}$/i.test(config.snapshot_sha256!) || !/^[A-Za-z0-9_-]{43}$/.test(config.capability!)) throw new Error('Invalid network configuration digest/token');
-  const transport = raw.transport ?? 'wss';
-  if (transport !== 'wss' && transport !== 'webrtc') throw new Error('Invalid browser transport');
+  if (!/^[0-9a-f]{64}$/i.test(config.snapshot_sha256!)) throw new Error('Invalid network configuration digest');
+
+  if (transport === 'raw') {
+    // Direct Sockets: the browser opens TCP itself, so a forwarder or
+    // capability would be silently ignored. Reject them explicitly.
+    if (raw.forwarder_url !== undefined || raw.capability !== undefined) throw new Error('raw transport must not configure a forwarder or capability');
+  } else {
+    if (typeof raw.forwarder_url !== 'string' || (raw.forwarder_url as string).length > 4096
+      || typeof raw.capability !== 'string' || (raw.capability as string).length > 4096) throw new Error('Invalid browser network configuration');
+    config.forwarder_url = raw.forwarder_url as string;
+    config.capability = raw.capability as string;
+    const forwarder = new URL(config.forwarder_url!);
+    if ((forwarder.protocol !== 'wss:' && !(forwarder.protocol === 'ws:' && loopback(forwarder))) || forwarder.username || forwarder.password || forwarder.hash || forwarder.search) throw new Error('Invalid forwarder URL');
+    if (!/^[A-Za-z0-9_-]{43}$/.test(config.capability!)) throw new Error('Invalid network configuration capability token');
+  }
   config.transport = transport;
   const rtc = transport === 'webrtc' ? rtcSettings(raw) : null;
   const publicValue: Record<string, unknown> = { ...config };

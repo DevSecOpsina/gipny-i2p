@@ -13,23 +13,39 @@ def validate(value):
                'transport', 'rtc_ice_policy', 'rtc_ice_servers'}
     if not isinstance(value, dict) or set(value) - allowed:
         raise ValueError('unexpected browser configuration fields')
-    for key in ('snapshot_url', 'snapshot_sha256', 'forwarder_url', 'capability'):
+    transport = value.get('transport', 'wss')
+    if transport not in ('wss', 'webrtc', 'raw'):
+        raise ValueError('unsupported browser transport')
+    for key in ('snapshot_url', 'snapshot_sha256'):
         if not isinstance(value.get(key), str) or len(value[key]) > 4096:
             raise ValueError('missing or invalid browser configuration field')
-    transport = value.get('transport', 'wss')
-    if transport not in ('wss', 'webrtc'):
-        raise ValueError('unsupported browser transport')
-    for key, scheme in (('snapshot_url', 'https'), ('forwarder_url', 'wss')):
+    if transport == 'raw':
+        # Direct Sockets: the browser opens TCP itself, so a forwarder or
+        # capability would be silently ignored. Reject them explicitly.
+        if value.get('forwarder_url') is not None or value.get('capability') is not None:
+            raise ValueError('raw transport must not configure a forwarder or capability')
+    else:
+        for key in ('forwarder_url', 'capability'):
+            if not isinstance(value.get(key), str) or len(value[key]) > 4096:
+                raise ValueError('missing or invalid browser configuration field')
+    for key, scheme in (('snapshot_url', 'https'),):
         parsed = urlsplit(value[key])
         if parsed.scheme != scheme or not parsed.hostname or parsed.username or parsed.password or parsed.fragment or parsed.query:
-            raise ValueError('public deployment requires HTTPS/WSS without credentials, query or fragment')
+            raise ValueError('public deployment requires HTTPS without credentials, query or fragment')
         if parsed.hostname in ('localhost', '127.0.0.1', '::1'):
             raise ValueError('loopback fixtures cannot be deployed')
-    path = urlsplit(value['forwarder_url']).path
-    if path != ('/rtc' if transport == 'webrtc' else '/stream'):
-        raise ValueError('forwarder path does not match transport')
-    if not re.fullmatch('[a-fA-F0-9]{64}', value['snapshot_sha256']) or not re.fullmatch('[A-Za-z0-9_-]{43}', value['capability']):
-        raise ValueError('invalid snapshot digest or capability format')
+    if not re.fullmatch('[a-fA-F0-9]{64}', value['snapshot_sha256']):
+        raise ValueError('invalid snapshot digest')
+    if transport != 'raw':
+        parsed = urlsplit(value['forwarder_url'])
+        if parsed.scheme != 'wss' or not parsed.hostname or parsed.username or parsed.password or parsed.fragment or parsed.query:
+            raise ValueError('public deployment requires WSS without credentials, query or fragment')
+        if parsed.hostname in ('localhost', '127.0.0.1', '::1'):
+            raise ValueError('loopback fixtures cannot be deployed')
+        if parsed.path != ('/rtc' if transport == 'webrtc' else '/stream'):
+            raise ValueError('forwarder path does not match transport')
+        if not re.fullmatch('[A-Za-z0-9_-]{43}', value['capability']):
+            raise ValueError('invalid capability format')
     if transport == 'webrtc':
         policy = value.get('rtc_ice_policy', 'relay')
         servers = value.get('rtc_ice_servers', [])
