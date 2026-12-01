@@ -31,7 +31,12 @@ HTTP listener разрешён только на loopback. TLS завершае�
 частоту запросов и размеры заголовков. Отключите логирование capability, SDP,
 транспортных байтов и заголовков. Прокси обслуживает `/stream` и `/rtc`.
 
-`/stream?target=IP:port` передаёт binary WSS ↔ TCP. `/rtc?target=IP:port`
+`/stream?target=IP:port` передаёт в обе стороны бинарные сообщения WSS по 16 384
+байта. Первые два байта задают длину N в big-endian. Далее идут N байт TCP
+(0–16 382) и криптографически случайное заполнение до конца кадра. Мост читает
+N и учитывает весь кадр в лимите `--max-bytes`. Клиент и мост нужно обновить вместе.
+
+`/rtc?target=IP:port`
 принимает один JSON SDP offer и возвращает answer; после этого NTCP2 идёт через
 DataChannel `gipny-ntcp2-v1`. Сигнальный WSS остаётся открытым для контроля жизни
 сеанса: его закрытие завершает сеанс. Канал обязателен ordered/reliable, без
@@ -118,7 +123,7 @@ loopback/ULA/link-local, а также `no-multicast-peers` и `no-tcp-relay`. c
 ### Квоты и ёмкость
 
 До 32 сеансов на процесс, глобальный burst 32 с пополнением 1/с, WSS frame
-64 КиБ, DataChannel frame 16 КиБ, SCTP send/receive buffers по 128 КиБ, сеанс до
+16 КиБ, DataChannel frame 16 КиБ, SCTP send/receive buffers по 128 КиБ, сеанс до
 600 с, idle до 300 с, суммарно до 64 МиБ в обе стороны. По умолчанию 16 сеансов,
 600/120 с и 64 МиБ. Это ограниченный начальный профиль, не результат бенчмарка.
 
@@ -156,7 +161,12 @@ ends only its own session task. Run the CI-built binary using the command above.
 The HTTP listener is loopback-only, behind a TLS reverse proxy. Preserve exact
 Host/Origin and WebSocket subprotocol headers; bound request rates, connections
 and headers, and suppress capability/SDP/payload/header logging. Proxy both paths.
-`/stream?target=IP:port` carries binary WSS/TCP; `/rtc?target=IP:port` exchanges
+`/stream?target=IP:port` carries 16,384-byte binary WSS messages in both directions.
+Each starts with a two-byte big-endian length N, followed by N TCP bytes
+(0–16,382) and cryptographically random padding. The bridge reads N and charges
+the whole message against `--max-bytes`. Upgrade the client and bridge together.
+
+`/rtc?target=IP:port` exchanges
 one offer/answer and carries bytes over the reliable, ordered `gipny-ntcp2-v1`
 DataChannel. Signaling remains open as the session lifetime control; closing it
 ends the session. One request owns one TCP connection, PeerConnection and
@@ -219,7 +229,7 @@ configuration is refreshed frequently, prefer TURN REST (`use-auth-secret` +
 `static-auth-secret`) with short lifetimes. Otherwise TURN is an open relay
 operating from your server.
 
-Bounds: at most 32 connections per process, burst 32 replenished at 1/s, 64 KiB
+Bounds: at most 32 connections per process, burst 32 replenished at 1/s, 16 KiB
 WSS frames, 16 KiB RTC messages, 128 KiB SCTP send/receive buffers, 600-second
 maximum lifetime, 300-second maximum idle and 64 MiB total bidirectional traffic.
 Defaults are 16 sessions, 600/120 seconds and 64 MiB; these are bounded initial

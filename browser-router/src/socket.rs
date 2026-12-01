@@ -23,6 +23,9 @@ use futures::{
 use wasm_bindgen::{closure::Closure, prelude::wasm_bindgen, JsCast, JsValue};
 use web_sys::{CloseEvent, Event, MessageEvent, WebSocket};
 
+#[path = "../forwarder/src/wss_frame.rs"]
+mod wss_frame;
+
 pub const MAX_FRAME: usize = 64 * 1024;
 const QUEUE_DEPTH: usize = 8;
 /// Bytes handed to JS but not yet written: a write waits above
@@ -326,6 +329,7 @@ pub struct BrowserTcpStream {
     cursor: usize,
     flushing: Option<oneshot::Receiver<bool>>,
     write_closed: bool,
+    wss_framing: bool,
 }
 
 impl BrowserTcpStream {
@@ -358,6 +362,7 @@ impl BrowserTcpStream {
             cursor: 0,
             flushing: None,
             write_closed: false,
+            wss_framing: false,
         };
         (
             endpoint(commands_a, frames_a, terminal_a),
@@ -468,10 +473,20 @@ impl AsyncWrite for BrowserTcpStream {
         match futures::ready!(Pin::new(&mut this.commands).poll_ready(cx)) {
             Err(_) => Poll::Ready(Err(Error::DialFailure)),
             Ok(()) => {
-                let n = buf.len().min(MAX_FRAME);
+                let (n, bytes) = if this.wss_framing {
+                    let n = buf.len().min(wss_frame::MAX_DATA);
+                    let Ok(frame) = wss_frame::encode(&buf[..n]) else {
+                        this.terminal.finish(true);
+                        this.commands.close_channel();
+                        return Poll::Ready(Err(Error::DialFailure));
+                    };
+                    (n, frame)
+                } else {
+                    let n = buf.len().min(MAX_FRAME);
+                    (n, buf[..n].to_vec())
+                };
                 this.terminal.pending_writes.fetch_add(1, Ordering::SeqCst);
-                let sent =
-                    Pin::new(&mut this.commands).start_send(Command::Write(buf[..n].to_vec()));
+                let sent = Pin::new(&mut this.commands).start_send(Command::Write(bytes));
                 if sent.is_err() {
                     this.terminal.pending_writes.fetch_sub(1, Ordering::SeqCst);
                 }
@@ -645,6 +660,7 @@ async fn run_socket(
             }
         })
     };
+    let wss_framing = matches!(kind, SocketKind::Ws);
     let message = {
         let tx = incoming_tx.clone();
         let ws = ws.clone();
@@ -653,13 +669,20 @@ async fn run_socket(
             let data = event.data();
             // Reject text and oversize messages before copying into Rust.
             // A saturated bounded queue closes the stream instead of growing.
-            if let Some(array) = data.dyn_ref::<js_sys::ArrayBuffer>() {
-                if array.byte_length() <= MAX_FRAME as u32
-                    && tx
-                        .borrow_mut()
-                        .try_send(js_sys::Uint8Array::new(array).to_vec())
-                        .is_ok()
-                {
+            let payload = data.dyn_ref::<js_sys::ArrayBuffer>().and_then(|array| {
+                let bytes = js_sys::Uint8Array::new(array);
+                if wss_framing {
+                    let range = wss_frame::payload_range(
+                        bytes.length() as usize,
+                        [bytes.get_index(0), bytes.get_index(1)],
+                    )?;
+                    Some(bytes.subarray(range.start as u32, range.end as u32))
+                } else {
+                    (bytes.length() <= MAX_FRAME as u32).then_some(bytes)
+                }
+            });
+            if let Some(payload) = payload {
+                if payload.length() == 0 || tx.borrow_mut().try_send(payload.to_vec()).is_ok() {
                     return;
                 }
             }
@@ -738,6 +761,7 @@ async fn run_socket(
         cursor: 0,
         flushing: None,
         write_closed: false,
+        wss_framing,
     };
     if reply.send(Some(stream)).is_err() {
         return;

@@ -342,11 +342,11 @@ async fn wss_byte_order_rejection_admission_and_cleanup() {
             .is_err()
     );
     let bytes: Vec<u8> = (0..100_000).map(|i| (i % 251) as u8).collect();
-    for part in bytes.chunks(65536) {
-        client
-            .send(Message::Binary(part.to_vec().into()))
-            .await
-            .unwrap();
+    for part in std::iter::once(&[][..]).chain(bytes.chunks(16382)) {
+        let mut frame = vec![0xa5; 16384];
+        frame[..2].copy_from_slice(&(part.len() as u16).to_be_bytes());
+        frame[2..2 + part.len()].copy_from_slice(part);
+        client.send(Message::Binary(frame.into())).await.unwrap();
     }
     let mut returned = Vec::new();
     while returned.len() < bytes.len() {
@@ -358,7 +358,10 @@ async fn wss_byte_order_rejection_admission_and_cleanup() {
         else {
             panic!("binary response required")
         };
-        returned.extend_from_slice(&part);
+        assert_eq!(part.len(), 16384);
+        let len = usize::from(u16::from_be_bytes([part[0], part[1]]));
+        assert!((1..=16382).contains(&len));
+        returned.extend_from_slice(&part[2..2 + len]);
     }
     assert_eq!(returned, bytes);
     let _ = tokio::time::timeout(Duration::from_secs(5), client.next())

@@ -1,4 +1,6 @@
 //! Bounded WSS / WebRTC to NTCP2 TCP forwarder. No I2P identity or E2E keys.
+mod wss_frame;
+
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use axum::{
     Router,
@@ -443,9 +445,10 @@ async fn upgrade(
         let _ = tcp.set_nodelay(true);
         Some(tcp)
     };
+    let message_limit = if rtc { FRAME } else { wss_frame::SIZE };
     ws.protocols([policy.protocol.clone()])
-        .max_message_size(FRAME)
-        .max_frame_size(FRAME)
+        .max_message_size(message_limit)
+        .max_frame_size(message_limit)
         .write_buffer_size(RTC_FRAME)
         .max_write_buffer_size(2 * FRAME)
         .on_upgrade(move |socket| async move {
@@ -476,7 +479,7 @@ async fn ws_session(mut socket: WebSocket, mut tcp: TcpStream, policy: &Policy) 
     Ok(())
 }
 async fn ws_pump(socket: &mut WebSocket, tcp: &mut TcpStream, policy: &Policy) -> Result<()> {
-    let mut buffer = [0; RTC_FRAME];
+    let mut buffer = [0; wss_frame::MAX_DATA];
     let mut total = 0usize;
     let mut ping = keepalive_timer(policy.keepalive);
     let idle = tokio::time::sleep(policy.idle);
@@ -489,18 +492,27 @@ async fn ws_pump(socket: &mut WebSocket, tcp: &mut TcpStream, policy: &Policy) -
             }
             message = socket.recv() => match message {
                 Some(Ok(Message::Binary(bytes))) => {
-                    ensure!(!bytes.is_empty(), "empty frame");
-                    total += bytes.len(); ensure!(total <= policy.max_bytes, "byte budget");
-                    timeout(SEND, tcp.write_all(&bytes)).await??;
+                    let header = bytes.first_chunk().context("missing WSS frame header")?;
+                    let range = wss_frame::payload_range(bytes.len(), *header)
+                        .context("invalid WSS frame")?;
+                    total += bytes.len();
+                    ensure!(total <= policy.max_bytes, "byte budget");
+                    if range.is_empty() {
+                        continue;
+                    }
+                    timeout(SEND, tcp.write_all(&bytes[range])).await??;
                     idle.as_mut().reset(tokio::time::Instant::now() + policy.idle);
                 }
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => (),
                 _ => bail!("closed or nonbinary stream"),
             },
             size = tcp.read(&mut buffer) => {
-                let size = size?; ensure!(size > 0, "TCP EOF");
-                total += size; ensure!(total <= policy.max_bytes, "byte budget");
-                timeout(SEND, socket.send(Message::Binary(buffer[..size].to_vec().into()))).await??;
+                let size = size?;
+                ensure!(size > 0, "TCP EOF");
+                total += wss_frame::SIZE;
+                ensure!(total <= policy.max_bytes, "byte budget");
+                let frame = wss_frame::encode(&buffer[..size])?;
+                timeout(SEND, socket.send(Message::Binary(frame.into()))).await??;
                 idle.as_mut().reset(tokio::time::Instant::now() + policy.idle);
             }
         }
