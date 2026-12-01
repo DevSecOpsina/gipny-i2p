@@ -69,9 +69,11 @@ self.addEventListener('fetch', event => {
     event.respondWith(caches.open(CACHE).then(async cache => (await cache.match(shell)) || fetch(event.request)));
     return;
   }
-  // WebKit rejects module worker scripts served through a ServiceWorker.
-  // Let the browser fetch workers natively; other shell assets still use the cache.
-  if (event.request.destination === 'worker' || event.request.destination === 'sharedworker') return;
+  // WebKit rejects module worker scripts served through a ServiceWorker, so
+  // only that engine may fetch workers natively. Everywhere else the cached
+  // worker is what lets an offline reload start the WASM core at all.
+  const webkit = /AppleWebKit/.test(navigator.userAgent) && !/(Chrome|Chromium|Edg|OPR|Android)/.test(navigator.userAgent);
+  if (webkit && (event.request.destination === 'worker' || event.request.destination === 'sharedworker')) return;
   if (!ALLOWED.has(event.request.url)) return;
   event.respondWith(caches.open(CACHE).then(async cache => (await cache.match(event.request)) || fetch(event.request)));
 });
