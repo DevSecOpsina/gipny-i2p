@@ -284,6 +284,17 @@ Pages сегодня, создаётся профиль, чаты должны �
 (нет OPFS sync access handles). Настоящий Safari и телефон CI не заменяет.
 [Прежние результаты](archive/browser-validation-2026-11-01.md) относятся к старым SHA.
 
+Живые ожидания доставки/квитанций в `browser-router/tests/run_messenger_ci.py`
+отводят одну полную попытку по собственной модели кода: 90 с connect
+(`browser-router/src/network.rs`) плюс два ответа relay по 60 с
+(`ui/src/browser-core/networking/deadline.ts`). Квитанции и доставка ждут
+`RECEIPT_WAIT` (две попытки + пауза повтора), 5 MiB-вложение — `FILE_SAVE_WAIT`
+(RTO хвостовых частей + один повтор), а повторное точное шифрование после
+разблокировки — `RESEND_WAIT` (три попытки). Опрос (`wait_for`) переживает
+медленный CDP-ответ, потому что WASM-ядро делит main-поток страницы, и не
+падает на одном пропущенном сэмпле; поллинг холодного старта
+(`run_bootstrap_ci.py`) делает то же с CDP-таймаутом 60 с.
+
 ## English
 
 The web client is `ui/browser.html`: shared UI, a Rust WASM Dedicated Worker,
@@ -480,6 +491,17 @@ not run this path (no OPFS sync access handles). CI does not replace real Safari
 or a phone.
 [Historical evidence](archive/browser-validation-2026-11-01.md)
 does not validate these new changes.
+
+Live delivery/receipt waits in `browser-router/tests/run_messenger_ci.py` budget
+one full attempt by the code's own model: a 90 s connect
+(`browser-router/src/network.rs`) plus two 60 s relay answers
+(`ui/src/browser-core/networking/deadline.ts`). Receipts and delivery use
+`RECEIPT_WAIT` (two attempts + retry delay), the 5 MiB attachment uses
+`FILE_SAVE_WAIT` (tail-part fileRto + one resend), and the post-unblock
+exact-ciphertext retry uses `RESEND_WAIT` (three attempts). Polling tolerates a
+slow CDP reply — the WASM core shares the page's main thread — instead of
+failing on one missed sample; the cold-start poll in `run_bootstrap_ci.py` does
+the same with a 60 s CDP timeout.
 
 Кнопка **i2phone** внизу списка чатов открывает панель телефона. При первом
 входе импортируйте карточку i2phone. Вкладка Dialpad служит для звонков,
