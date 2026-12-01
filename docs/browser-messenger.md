@@ -137,7 +137,9 @@ XChaCha20-Poly1305 записи; Argon2id использует 64 МиБ, 3 ит
 
 Выход из профиля и уход со страницы останавливают Worker и транспорт. При скрытии или заморозке страницы клиент закрывает переписку защитным экраном. Если браузер сохранил процесс, повторная проверка владельца возвращает в ту же сессию. Если процесс выгружен, требуется обычная разблокировка профиля.
 Service Worker кэширует оболочку, WASM и статические ресурсы, без профиля.
-Отдельные кэши приложения хранят публичные настройки и проверенный netDb;
+Worker-скрипт он тоже отдаёт из кэша везде, кроме WebKit (который отклоняет
+module workers, отданные Service Worker), поэтому офлайн-перезагрузка снова
+поднимает WASM-ядро. Отдельные кэши приложения хранят публичные настройки и проверенный netDb;
 профили и байты переписки туда не попадают. Обновление ждёт закрытия старых окон.
 Нет нативных `mlock`/`mprotect`, полного контроля JS GC и физического стирания SSD.
 Диагностический журнал есть только в предварительных сборках. Он хранится в
@@ -353,7 +355,10 @@ accepted by the recipient's relay leaves the profile and is never sent again;
 a retry is a new encryption (see [file transfer](file-transfer.md)).
 
 Signing out and leaving the page stop the Worker and transport. Hiding or freezing the page covers the chat with a locked screen. Authentication resumes the same session if the browser kept the process alive. A discarded process requires a fresh vault unlock. The Service Worker
-caches the shell, WASM and static assets, excluding profiles. Separate app caches
+caches the shell, WASM and static assets, excluding profiles. It also serves the
+worker script from that cache everywhere except WebKit (which rejects module
+workers served by a Service Worker), so an offline reload can start the WASM core
+again. Separate app caches
 hold public configuration and verified netDb; they never hold conversation data.
 Updates wait for old windows to close. Browser memory lacks native
 mlock/mprotect and physical-erasure guarantees. The diagnostic log exists in
