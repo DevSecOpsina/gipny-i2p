@@ -188,6 +188,7 @@ if (params.get('demo') === '1') {
 }
 
 let avatars = '{}';
+let downloadPolicy = '';
 const privateNotes = new Map<number, string>();
 const updates = previewUpdates(params.get('update') ?? 'current', event => emit('core_event', event), params.get('platform') === 'android');
 
@@ -205,6 +206,8 @@ mockIPC(async (cmd, payload) => {
     case 'get_display_name': return displayName;
     case 'get_relay_address': return relayStarting ? '' : RELAY;
     case 'get_attachment_privacy': return true;
+    case 'get_attachment_download_policy': return downloadPolicy;
+    case 'set_attachment_download_policy': downloadPolicy = String(a?.policy ?? ''); return;
     case 'get_relay_info': return {
       hosted: relayStarting ? { state: 'starting' } : { state: 'ready', address: RELAY },
     };
@@ -266,7 +269,8 @@ mockIPC(async (cmd, payload) => {
     case 'list_attachments': return attachments[num(a, 'messageId')] ?? [];
     case 'message_files': return Object.fromEntries(((a ?? {}).messageIds as number[] ?? []).map((id) => [id, { attachments: attachments[id] ?? [], progress: [] }]));
     case 'load_attachment': return PIXEL;
-    case 'list_media_contact': case 'list_media_group': case 'search_messages': return [];
+    case 'list_media_contact': case 'list_media_group': case 'chat_storage': case 'search_messages': return [];
+    case 'remove_attachments': return { removed: 0, skipped: 0, freed: 0, message_ids: [] };
     case 'message_position': return null;
     case 'read_debug_log': return '[i2p] router ready\n[session] relay connected & authed\n';
     case 'plugin:notification|is_permission_granted': return true;

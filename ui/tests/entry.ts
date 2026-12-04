@@ -25,6 +25,7 @@ export * from '../src/features/messaging/search';
 export * from '../src/features/messaging/bug-report';
 export * from '../src/features/messaging/forward';
 export * from '../src/features/files/media';
+export * from '../src/features/files/storage';
 export * from '../src/features/identity/avatars';
 export * from '../src/features/messaging/chat';
 export * from '../src/features/messaging/actions';

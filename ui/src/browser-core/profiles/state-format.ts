@@ -1,3 +1,4 @@
+import { hex } from './model';
 import type { BrowserState } from './model';
 
 const unsupported = (): never => {
@@ -55,9 +56,26 @@ export function loadState(json: string): BrowserState {
       !state.outbox.every(item => record(item) && (item.blob === null || typeof item.blob === 'string')) ||
       !state.earlyParts.every(part => record(part) && typeof part.data === 'string')) return unsupported();
 
+  // Old senders created the outgoing bitmap only upon an authenticated file
+  // receipt. Retire any queued parts of an unaccepted offer on upgrade.
+  const unaccepted = new Set<string>();
+  for (const file of state.transfers) {
+    if (!file.incoming && file.status === 'sending' && file.ready_for_parts === undefined) {
+      file.ready_for_parts = !!file.held;
+      if (!file.ready_for_parts) {
+        file.flight = {};
+        unaccepted.add(file.peer + ':' + hex(file.file_id));
+      }
+    }
+  }
   // Current-format restart recovery: confirmed file deposits are not resent,
   // and a file reference is materialized only when it is encrypted for sending.
   state.outbox = state.outbox.filter(item => {
+    if (item.file && unaccepted.has(item.peer + ':' + item.file.id)) {
+      if (!item.initial || !item.blob || item.deposited) return false;
+      // The normal expiry pass also retires the session for an unsent initial.
+      item.send_until = 0;
+    }
     if (item.deposited && item.file) return false;
     if (item.deposited) item.blob = null;
     if (item.file && item.blob === null) item.payload = null;

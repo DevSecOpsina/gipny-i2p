@@ -656,6 +656,86 @@ test('file-only introductions keep offers through reopening and receive bytes on
   assert.equal(restored.transfers[0].status, 'complete');
 });
 
+test('the download policy classifies by extension, round-trips its text form and tolerates junk', () => {
+  assert.equal(ui.fileCategory('Photo.JPG'), 'image');
+  assert.equal(ui.fileCategory('clip.mp4'), 'video');
+  assert.equal(ui.fileCategory('backup.tar.gz'), 'archive');
+  assert.equal(ui.fileCategory('photo.jpg.exe'), 'other');
+  assert.equal(ui.fileCategory('README'), 'other');
+  const open = ui.parseDownloadPolicy(null);
+  assert.equal(ui.autoDownloads(open, 'any.bin', 2 * 1024 ** 3), true, 'nothing stored takes every offer as before');
+  const policy = ui.parseDownloadPolicy('image=1000;other=0;junk;video=x;audio=99999999999999');
+  assert.equal(ui.autoDownloads(policy, 'a.png', 1000), true);
+  assert.equal(ui.autoDownloads(policy, 'a.png', 1001), false);
+  assert.equal(ui.autoDownloads(policy, 'a.bin', 0), false, '0 asks even for an empty file');
+  assert.equal(ui.autoDownloads(policy, 'a.mp4', 5), true, 'an unreadable value keeps the default');
+  assert.equal(policy.audio, ui.MAX_POLICY_BYTES, 'clamped to the protocol bound');
+  assert.deepEqual(ui.parseDownloadPolicy(ui.encodeDownloadPolicy(policy)), policy);
+  // The same vectors as libcore/src/files/policy.rs.
+  assert.equal(ui.encodeDownloadPolicy(ui.DOWNLOAD_PRESETS.ask()), 'image=0;audio=0;video=0;document=0;archive=0;other=0');
+});
+
+test('a file the download policy holds stores and acknowledges nothing until the recipient taps', async () => {
+  const f = fileFixture(10), events = [];
+  f.state.ui.attachment_download_policy = 'other=0';
+  let allocations = 0;
+  const storage = { ...f.storage, async create(...args) { allocations++; return f.storage.create(...args); } };
+  await ui.acceptFileOffers(f.state, f.own, f.peer, 10, [f.offer], storage, events);
+  assert.equal(f.state.transfers[0].status, 'offered');
+  assert.equal(f.state.transfers[0].awaiting_tap, true);
+  assert.equal(ui.browserFileProgress(f.state, 10)[0].status, 'held');
+  assert.equal(allocations, 0);
+  assert.equal(f.state.outbox.length, 0, 'no receipt invites the sender\'s parts');
+  assert.equal(await ui.receiveFileControl(f.state, f.own, f.peer, f.chunk(0), storage, events), null);
+  assert.equal(f.state.earlyParts.length, 0);
+  // The hold survives a restart and the contact's acceptance does not lift it.
+  const restored = ui.loadBrowserState(JSON.stringify(f.state));
+  await ui.acceptPendingFiles(restored, f.own, f.peer, storage, events);
+  assert.equal(restored.transfers[0].status, 'offered');
+  assert.equal(allocations, 0);
+  // The tap.
+  await ui.acceptHeldFiles(restored, f.own, 10, storage, events, ui.hex(f.offer.file_id));
+  assert.equal(allocations, 1);
+  assert.equal(restored.transfers.length, 1);
+  assert.equal(restored.transfers[0].status, 'receiving');
+  assert.equal(restored.transfers[0].awaiting_tap, undefined);
+  assert.ok(restored.outbox.some(item => item.payload?.file_ack?.resumed), 'the sender is told what is held');
+  assert.equal(ui.browserFileProgress(restored, 10)[0].status, 'receiving');
+  await ui.receiveFileControl(restored, f.own, f.peer, f.chunk(0), storage, events);
+  ui.finishFileVerification(restored, f.own, f.peer, ui.hex(f.offer.file_id), ui.hex(f.offer.sha256), events);
+  assert.equal(restored.transfers[0].status, 'complete');
+  assert.equal(restored.attachments.length, 1);
+});
+
+test('declining a held file cancels it at the sender and drops every later part', async () => {
+  const f = fileFixture(10), events = [];
+  f.state.ui.attachment_download_policy = 'other=5';
+  await ui.acceptFileOffers(f.state, f.own, f.peer, 10, [f.offer], f.storage, events);
+  assert.equal(f.state.transfers[0].awaiting_tap, true, '10 bytes against a 5-byte limit');
+  ui.declineHeldFiles(f.state, f.own, 10, events, ui.hex(f.offer.file_id));
+  assert.equal(f.state.transfers[0].status, 'cancelled');
+  assert.deepEqual(f.state.outbox.at(-1).payload.file_cancel, f.offer.file_id);
+  const late = await ui.receiveFileControl(f.state, f.own, f.peer, f.chunk(0), f.storage, events);
+  assert.deepEqual(late.file_cancel, f.offer.file_id);
+  assert.equal(f.state.attachments.length, 0);
+  assert.equal(ui.browserFileProgress(f.state, 10)[0].status, 'cancelled');
+});
+
+test('a file within the policy limit is taken at once and the hold bounds match a pending contact', async () => {
+  const f = fileFixture(10), events = [];
+  f.state.ui.attachment_download_policy = 'other=10';
+  await ui.acceptFileOffers(f.state, f.own, f.peer, 10, [f.offer], f.storage, events);
+  assert.equal(f.state.transfers[0].status, 'receiving');
+  const g = fileFixture(10);
+  g.state.ui.attachment_download_policy = 'other=0';
+  for (let n = 0; n < 17; n++) {
+    const offer = { ...g.offer, file_id: Array(16).fill(n + 1) };
+    await ui.acceptFileOffers(g.state, g.own, g.peer, 10, [offer], g.storage, []);
+  }
+  assert.equal(g.state.transfers.filter(file => file.awaiting_tap).length, 16, 'at most 16 waiting offers per contact, as native');
+  assert.deepEqual(g.state.outbox.at(-1).payload.file_cancel, Array(16).fill(17), 'the offer past the bound is refused, the text kept');
+});
+
 test('an early file part cannot be rebound to a different message on offer arrival', async () => {
   const f = fileFixture(10), events = [];
   const packet = f.chunk(0);
@@ -759,7 +839,7 @@ test('raw transport accepts a snapshot only and rejects a forwarder or capabilit
 
 // ---- Large-file delivery, replay records and automatic letters ----
 
-function outgoingFixture(parts = 20, peers = ['02'.repeat(32)]) {
+function outgoingFixture(parts = 20, peers = ['02'.repeat(32)], ready = true) {
   const own = { sign_pk: '01'.repeat(32), dh_pk: '03'.repeat(32), i2p_address: 'own.i2p' };
   const state = ui.newBrowserState('Alice');
   peers.forEach((peer, i) => state.contacts.push({ id: i + 1, sign_pk: peer, i2p_address: 'peer.i2p', trust: 1, request: 'none' }));
@@ -769,10 +849,61 @@ function outgoingFixture(parts = 20, peers = ['02'.repeat(32)]) {
   for (const peer of peers) ui.offerOutgoingFile(state, 10, peer, offer, 11, 1000);
   state.nextId = 12;
   const receipt = (fields) => ({ ...ui.payload({ i2p_address: 'peer.i2p' }, 'Bob'), file_ack: { file_id: offer.file_id, received_up_to: 0, seen_to: 0, missing: [], resumed: false, echo_index: 0, echo_sent_at: 0, ...fields } });
+  if (ready) for (const peer of peers) {
+    // A resume receipt with an empty bitmap accepts the offer without acknowledging any bytes.
+    void ui.receiveFileControl(state, own, peer, receipt({ resumed: true }), null, [], 1000);
+  }
   const sealAndStore = (item, at) => { item.blob = ui.base64([9, 9, 9]); item.attempts = 1; item.at = at; return ui.settleDeposit(state, item.key, at); };
   return { own, state, offer, peers, peer: peers[0], receipt, sealAndStore };
 }
 const refs = (state, peer) => state.outbox.filter(item => item.file && (!peer || item.peer === peer));
+
+test('each recipient must accept the file itself before the sender queues a part', async () => {
+  const f = outgoingFixture(1, ['02'.repeat(32), '03'.repeat(32)], false);
+  const [alice, bob] = f.peers;
+  f.state.messages[0].delivered = true;
+  ui.queueFileChunks(f.state, f.own);
+  assert.equal(refs(f.state).length, 0, 'message delivery alone releases no file');
+  assert.equal(ui.browserFileProgress(f.state, 10)[0].status, 'waiting');
+  const legacy = structuredClone(f.state);
+  delete legacy.transfers[0].ready_for_parts;
+  legacy.outbox.push({ peer: alice, file: { id: ui.hex(f.offer.file_id), index: 0 }, row: null, payload: null, blob: 'old' });
+  const restored = ui.loadBrowserState(JSON.stringify(legacy));
+  assert.equal(restored.transfers[0].ready_for_parts, false);
+  assert.equal(refs(restored).length, 0);
+  const forged = f.receipt({ resumed: true, file_id: Array(16).fill(1) });
+  await ui.receiveFileControl(f.state, f.own, alice, forged, null, []);
+  ui.queueFileChunks(f.state, f.own);
+  assert.equal(refs(f.state).length, 0);
+  await ui.receiveFileControl(f.state, f.own, alice, f.receipt({ resumed: true }), null, []);
+  ui.queueFileChunks(f.state, f.own);
+  assert.equal(refs(f.state, alice).length, 1);
+  assert.equal(refs(f.state, bob).length, 0);
+  assert.equal(ui.chunkSource(f.state, { ...refs(f.state, alice)[0], peer: bob }), null);
+});
+
+test('two offered files have independent consent and a lost first receipt is retried without restarting', async () => {
+  const f = fileFixture(3), sibling = { ...f.offer, file_id: Array(16).fill(6) };
+  f.state.ui.attachment_download_policy = 'other=0';
+  await ui.receiveFileControl(f.state, f.own, f.peer, f.chunk(0), f.storage, []);
+  assert.equal(f.state.earlyParts.length, 0, 'a part cannot beat a restrictive offer policy');
+  await ui.acceptFileOffers(f.state, f.own, f.peer, 10, [f.offer, sibling], f.storage, []);
+  await ui.acceptHeldFiles(f.state, f.own, 10, f.storage, [], ui.hex(sibling.file_id));
+  assert.equal(f.state.transfers.find(file => file.awaiting_tap).storage, null);
+  const accepted = f.state.transfers.find(file => file.status === 'receiving');
+  assert.deepEqual(accepted.file_id, sibling.file_id);
+  f.state.outbox = [];
+  const now = accepted.ready_sent_at + 60_001;
+  assert.equal(ui.fileWorkDue(f.state, now), true);
+  ui.failStalledFiles(f.state, f.own, now, []);
+  assert.equal(f.state.outbox.length, 1);
+  assert.deepEqual(f.state.outbox[0].payload.file_ack.file_id, sibling.file_id);
+  ui.declineHeldFiles(f.state, f.own, 10, [], ui.hex(f.offer.file_id));
+  assert.equal(accepted.status, 'receiving');
+  assert.equal(f.state.transfers.find(file => file.status === 'cancelled').storage, null);
+  f.state.messages[0].expires_at = Date.now() - 1;
+  assert.equal(ui.fileWorkDue(f.state, now + 60_001), false);
+});
 
 test('a part the relay stored is never resent; a lost part becomes a new encryption only when overdue or after a restart', async () => {
   const f = outgoingFixture();
@@ -1261,6 +1392,7 @@ test('log lines carry no keys or addresses; unaccepted contacts get bounded inli
 const settleUpdates = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 function updateFixture(overrides = {}) {
   const implementations = {
+    getAttachmentDownloadPolicy: async () => '',
     currentVersion: async () => '0.5.0', getAttachmentPrivacy: async () => true,
     getChatPrefs: async () => ({ clearOnLock: false }), getRouterSettings: async () => ({ transit: 'balanced', upnp: 'on' }),
     updateConfigured: async () => true, updateAsksForRoot: async () => false, updateInstallsItself: async () => true,
@@ -1351,6 +1483,25 @@ test('Settings check and install errors preserve a usable retry action', async (
     install.click(); await settleUpdates(); assert.match(el.textContent, /install denied/);
     assert.match(f.store.updateError.get(), /install denied/); assert.equal(install.disabled, false);
     assert.equal(f.store.updateProgress.get(), null, 'a command rejection cannot leave the controls stuck downloading');
+  } finally { f.cleanup(); }
+});
+
+test('download settings keep exact limits in other categories and reload the saved profile policy', async () => {
+  let saved = 'image=1;audio=0', writes = [];
+  const f = updateFixture({ getAttachmentDownloadPolicy: async () => saved, setAttachmentDownloadPolicy: async text => { writes.push(text); saved = text; } });
+  try {
+    let modal = f.settings();
+    const fields = () => modal.el.querySelectorAll('.download-policy-row input');
+    assert.equal(fields()[0].disabled, true); await settleUpdates();
+    assert.equal(Number(fields()[0].value), 1 / (1024 * 1024));
+    const audio = fields()[1];
+    audio.value = '0.5';
+    audio.dispatchEvent(new window.Event('change'));
+    assert.equal(audio.disabled, true); await settleUpdates();
+    assert.equal(ui.parseDownloadPolicy(writes[0]).image, 1);
+    assert.equal(ui.parseDownloadPolicy(writes[0]).audio, 512 * 1024);
+    modal.close(); modal = f.settings(); await settleUpdates();
+    assert.equal(fields()[1].value, '0.5');
   } finally { f.cleanup(); }
 });
 

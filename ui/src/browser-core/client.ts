@@ -2,8 +2,8 @@ import type { BrowserBackend, RelayInfo, UnlistenFn } from '../app/api';
 import { saveBrowserAttachment } from '../features/files/browser-download';
 import { forgetBrowserFiles, registerBrowserFile, selectedBrowserFile } from '../features/files/browser-files';
 import { enrollBrowserPasskey, unlockBrowserPasskey } from './authorization/passkeys';
-import { RtcBridge, rtcSettings } from './networking/rtc-transport';
-import { loadNetworkConfiguration } from './networking/config';
+import { RtcBridge, type RtcSettings } from './networking/rtc-transport';
+import { loadNetworkConfiguration, type RouterConfig } from './networking/config';
 import { StartupTimings } from './networking/startup';
 
 type QuickTickets = { pin: number[] | null; passkeys: [number[], number[]][] };
@@ -14,7 +14,7 @@ export class BrowserCoreClient implements BrowserBackend {
   private sequence = 0;
   private pending = new Map<number, Pending>();
   private listeners = new Map<string, Set<(payload: unknown) => void>>();
-  private config: Record<string, string> | null = null;
+  private config: RouterConfig | null = null;
   private unlocked = false;
   private currentProfile: string | null = null;
   private tickets = new Map<string, QuickTickets & { tries: number }>();
@@ -27,7 +27,7 @@ export class BrowserCoreClient implements BrowserBackend {
   }
   private reconnectAfterOpen = false;
   private rtc: RtcBridge | null = null;
-  private rtcConfig: ReturnType<typeof rtcSettings> | null = null;
+  private rtcConfig: RtcSettings | null = null;
   private generation = 0;
   private locking = false;
   private disposed = false;
@@ -84,10 +84,15 @@ export class BrowserCoreClient implements BrowserBackend {
         const endpoint = event.data.endpoint;
         const protocol = event.data.protocol;
         try {
-          if (!port || !this.rtc || typeof endpoint !== 'string' || endpoint.length > 8192 || protocol !== `gipny.ntcp2.v1.${this.config?.capability}`) throw new Error('Invalid RTC request');
-          const url = new URL(endpoint), configured = new URL(this.config!.forwarder_url!);
-          url.searchParams.delete('target'); configured.searchParams.delete('target');
-          if (url.href !== configured.href) throw new Error('Unexpected RTC endpoint');
+          if (!port || !this.rtc || typeof endpoint !== 'string' || endpoint.length > 8192) throw new Error('Invalid RTC request');
+          if (this.config?.transport === 'webrtc-direct') {
+            if (protocol !== '' || !this.config.webrtc_peers?.some(peer => peer.signaling_url === endpoint)) throw new Error('Unexpected WebRTC peer');
+          } else {
+            if (this.config?.transport !== 'webrtc' || protocol !== `gipny.ntcp2.v1.${this.config.capability}`) throw new Error('Invalid forwarder protocol');
+            const url = new URL(endpoint), configured = new URL(this.config.forwarder_url!);
+            url.searchParams.delete('target'); configured.searchParams.delete('target');
+            if (url.href !== configured.href) throw new Error('Unexpected RTC endpoint');
+          }
           this.rtc.connect(endpoint, protocol, port);
         } catch { port?.postMessage({ kind: 'error' }); port?.close(); }
         return;

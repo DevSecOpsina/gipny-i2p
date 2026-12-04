@@ -3,6 +3,10 @@ import { t as tr } from '../localization/i18n';
 import { save } from '@tauri-apps/plugin-dialog';
 import { Api, isTauri, usesBrowserCore, encodeCard } from '../../app/api';
 import type { RouterSettings, TransitProfile } from '../../app/api';
+import {
+  DOWNLOAD_PRESETS, FILE_CATEGORIES, MAX_POLICY_BYTES, defaultDownloadPolicy, encodeDownloadPolicy, parseDownloadPolicy,
+} from '../../app/download-policy';
+import type { DownloadPolicy, FileCategory } from '../../app/download-policy';
 import { getTheme, setTheme } from '../../app/theme';
 import type { Theme } from '../../app/theme';
 import { LANGS, getLang, setLang } from '../localization/i18n';
@@ -11,6 +15,7 @@ import type { OskMode } from '../keyboard/osk-mode';
 import type { Store } from '../../app/state';
 import { h, busy, humanSize } from '../../app/view';
 import type { App } from '../../app/app';
+import { StorageModal } from '../files/storage';
 
 import { icon } from '../../app/icons';
 
@@ -235,6 +240,71 @@ export class SettingsModal {
             err,
           );
         })(),
+
+        h('h2', { class: 'divider-text' }, tr('settings.download_policy')),
+        (() => {
+          const MB = 1024 * 1024;
+          const err = h('div', { class: 'err', role: 'alert' });
+          const preset = h('select', { class: 'input', 'aria-label': tr('settings.download_preset') }) as HTMLSelectElement;
+          const presetNames = { ask: 'settings.download_preset_ask', balanced: 'settings.download_preset_balanced', auto: 'settings.download_preset_auto' } as const;
+          for (const name of ['ask', 'balanced', 'auto'] as const) preset.append(h('option', { value: name }, tr(presetNames[name])));
+          preset.append(h('option', { value: 'custom' }, tr('settings.download_preset_custom')));
+          const inputs = new Map<FileCategory, HTMLInputElement>();
+          const rows = FILE_CATEGORIES.map((category) => {
+            const input = h('input', { class: 'input', type: 'number', min: '0', max: String(MAX_POLICY_BYTES / MB), step: 'any', inputmode: 'decimal',
+              'aria-label': `${tr(`settings.download_category_${category}`)} — ${tr('settings.download_limit_mb')}` }) as HTMLInputElement;
+            inputs.set(category, input);
+            return h('label', { class: 'download-policy-row' }, h('span', null, tr(`settings.download_category_${category}`)), input);
+          });
+          let current = defaultDownloadPolicy();
+          const shown = (policy: DownloadPolicy): void => {
+            current = policy;
+            for (const category of FILE_CATEGORIES) inputs.get(category)!.value = String(policy[category] / MB);
+            const encoded = encodeDownloadPolicy(policy);
+            const match = (['ask', 'balanced', 'auto'] as const).find((name) => encodeDownloadPolicy(DOWNLOAD_PRESETS[name]()) === encoded);
+            preset.value = match ?? 'custom';
+          };
+          const disabled = (value: boolean): void => {
+            preset.disabled = value;
+            for (const input of inputs.values()) input.disabled = value;
+          };
+          const apply = async (policy: DownloadPolicy): Promise<void> => {
+            if (preset.disabled) return;
+            err.textContent = '';
+            disabled(true);
+            try {
+              await Api.setAttachmentDownloadPolicy(encodeDownloadPolicy(policy));
+              shown(policy);
+            } catch (e) { err.textContent = errorText(e); shown(current); }
+            finally { disabled(false); }
+          };
+          disabled(true);
+          Api.getAttachmentDownloadPolicy().then((text) => {
+            shown(parseDownloadPolicy(text));
+            disabled(false);
+          }).catch((e) => { err.textContent = errorText(e); });
+          preset.addEventListener('change', () => {
+            if (preset.value !== 'custom') void apply(DOWNLOAD_PRESETS[preset.value as keyof typeof DOWNLOAD_PRESETS]());
+          });
+          for (const [category, input] of inputs) input.addEventListener('change', () => {
+            const value = input.valueAsNumber;
+            if (!Number.isFinite(value)) { shown(current); return; }
+            void apply({ ...current, [category]: Math.min(MAX_POLICY_BYTES, Math.max(0, Math.round(value * MB))) });
+          });
+          return h('div', null,
+            h('div', { class: 'hint' }, tr('settings.download_policy_hint')),
+            labelledField(tr('settings.download_preset'), preset),
+            ...rows,
+            err,
+          );
+        })(),
+        h('h2', { class: 'divider-text' }, tr('settings.storage')),
+        h('div', { class: 'hint' }, tr('storage.blurb')),
+        h('div', { class: 'row', style: { marginTop: '8px' } },
+          h('button', {
+            class: 'btn btn-ghost', 'data-manage-storage': '',
+            onClick: () => app.openModal((dismiss) => new StorageModal(store, app, dismiss).el),
+          }, tr('storage.manage'))),
 
         !usesBrowserCore() && h('h2', { class: 'divider-text' }, tr('settings.agent_mode')),
         !usesBrowserCore() && (() => {

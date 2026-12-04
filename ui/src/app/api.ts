@@ -151,13 +151,16 @@ export const CONSOLE_OFF = 4;
 
 /** A file of a message on its way in parts (libcore::files). */
 export interface FileProgress {
+  file_id?: string;
   name: string;
   size: number;
   /** Parts done: received, or acknowledged by every recipient. */
   done: number;
   total: number;
   incoming: boolean;
-  status: 'waiting' | 'sending' | 'receiving' | 'complete' | 'failed' | 'cancelled';
+  /** `held`: incoming, waiting for the recipient's tap (download policy);
+   * `waiting`: waiting for the contact request to be accepted. */
+  status: 'waiting' | 'held' | 'sending' | 'receiving' | 'complete' | 'failed' | 'cancelled';
   cancelable?: boolean;
 }
 
@@ -238,6 +241,27 @@ export interface MediaItem {
   name: string;
   size: number;
   sent_at: number;
+  outgoing: boolean;
+  /** Who sent the message (hex); the interface names them from its contacts. */
+  sender_sign_pk: string | null;
+  /** When the message and with it the file stops being available. */
+  expires_at: number | null;
+}
+
+/** What the available files of one chat add up to. Exactly one of the ids is set. */
+export interface ChatStorage {
+  contact_id: number | null;
+  group_id: string | null;
+  files: number;
+  bytes: number;
+}
+
+/** Outcome of removing local attachment content. Files still moving are skipped. */
+export interface RemovedAttachments {
+  removed: number;
+  skipped: number;
+  freed: number;
+  message_ids: number[];
 }
 
 export interface SearchHit {
@@ -446,6 +470,22 @@ export class Api {
   static setAttachmentPrivacy(enabled: boolean): Promise<void> {
     return invoke('set_attachment_privacy', { enabled });
   }
+  /** Which incoming files in parts are taken at once and which wait for a tap,
+   * in the text form of `download-policy.ts`. */
+  static getAttachmentDownloadPolicy(): Promise<string> {
+    return invoke('get_attachment_download_policy');
+  }
+  static setAttachmentDownloadPolicy(policy: string): Promise<void> {
+    return invoke('set_attachment_download_policy', { policy });
+  }
+  /** The recipient's tap: fetch the files of a message that were waiting. */
+  static acceptIncomingFiles(messageId: number, fileId: string): Promise<void> {
+    return invoke('accept_incoming_files', { messageId, fileId });
+  }
+  /** The refusal: drop the files that were waiting and tell their senders. */
+  static declineIncomingFiles(messageId: number, fileId: string): Promise<void> {
+    return invoke('decline_incoming_files', { messageId, fileId });
+  }
   static addContact(
     i2pAddress: string, signPk: string, dhPk: string, name: string, relay?: string,
   ): Promise<number> {
@@ -574,11 +614,21 @@ export class Api {
   static loadAttachment(attachmentId: number): Promise<string> {
     return invoke('load_attachment', { attachmentId });
   }
-  static listMediaContact(contactId: number, limit = 200): Promise<MediaItem[]> {
-    return invoke('list_media_contact', { contactId, limit });
+  /** `bySize` lists the biggest files first instead of the newest. */
+  static listMediaContact(contactId: number, limit = 200, bySize = false): Promise<MediaItem[]> {
+    return invoke('list_media_contact', { contactId, limit, bySize });
   }
-  static listMediaGroup(groupId: string, limit = 200): Promise<MediaItem[]> {
-    return invoke('list_media_group', { groupId, limit });
+  static listMediaGroup(groupId: string, limit = 200, bySize = false): Promise<MediaItem[]> {
+    return invoke('list_media_group', { groupId, limit, bySize });
+  }
+  /** Space the available files of each chat take, largest chat first. */
+  static chatStorage(): Promise<ChatStorage[]> {
+    return invoke('chat_storage');
+  }
+  /** Delete the local copy of these files; text and other files of their
+   * messages stay. A file still being sent or received is skipped. */
+  static removeAttachments(attachmentIds: number[]): Promise<RemovedAttachments> {
+    return invoke('remove_attachments', { attachmentIds });
   }
   static searchMessages(query: string, contactId: number | null, groupId: string | null, limit = 100): Promise<SearchHit[]> {
     return invoke('search_messages', { query, contactId, groupId, limit });

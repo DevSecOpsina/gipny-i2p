@@ -24,6 +24,7 @@ export { AuthUnlock } from '../src/features/authorization/unlock';
 export * from '../src/browser-core/files/history';
 export * from '../src/browser-core/files/storage';
 export * from '../src/browser-core/files/transfers';
+export * from '../src/app/download-policy';
 export { loadState as loadBrowserState } from '../src/browser-core/profiles/model';
 export { viewOnceParts, ViewOnceParts } from '../src/browser-core/messaging/view-once';
 export { trackViewOnce, oweReceipt, receiveViewOnceControl, sweepViewOnce } from '../src/browser-core/messaging/view-once-delivery';

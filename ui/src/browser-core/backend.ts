@@ -6,6 +6,7 @@ import { isValidI2pAddress } from '../features/contacts/contact-card';
 import { ProfileStorage, listProfiles, removeProfile, profileName } from './profiles/storage';
 import { publicIdentity } from './profiles/public-identity';
 import { exportBackup, importBackup } from './profiles/backup';
+import type { RouterConfig } from './networking/config';
 import { BrowserRelay } from './networking/relay';
 import { PublicPrewarm, StartupTimings } from './networking/startup';
 import { acknowledgeBrowserDeletion, deletionEvent, forgetRequestObligations, queuePeerReport, queueDeletionControls, receiveDeletionControl } from './messaging/deletion';
@@ -17,10 +18,11 @@ import { isViewOnceControl, oweReceipt, receiveViewOnceControl, sweepViewOnce, t
 import type { ViewOnceDelivery } from '../app/api';
 import { markerEnd, pruneViewOnceMarkers, VIEW_ONCE_BODY_LIMIT, ViewOnceInbox, type ViewOnceOfferReply, type ViewOnceRequest } from './messaging/view-once';
 import { ViewOnceOutbox, type WaitingLetter } from './messaging/view-once-outbox';
-import { fileIds, messageFiles } from './files/history';
+import { chatStorage, fileIds, mediaItems, messageFiles, removeAttachmentContent } from './files/history';
 import { prepareFiles, storeBytes, type PreparedFile } from './files/preparation';
+import { autoDownloads, encodeDownloadPolicy, parseDownloadPolicy } from '../app/download-policy';
 import {
-  acceptFileOffers, acceptPendingFiles, buildChunkLetter, cancelBrowserFiles, chunkSource, failOutgoingFile, failStalledFiles,
+  acceptFileOffers, acceptHeldFiles, acceptPendingFiles, buildChunkLetter, cancelBrowserFiles, chunkSource, declineHeldFiles, failOutgoingFile, failStalledFiles,
   fileWorkDue, finishFileVerification, inlinePart, isRequestContent, offerOutgoingFile, pendingInlineAllowed, pruneFiles, queueFileChunks, receiveFileControl,
   repeatFileReceipt, resumeFiles, settleDeposit,
 } from './files/transfers';
@@ -103,7 +105,7 @@ export class BrowserBackend {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   private hosted: RelayInfo['hosted'] = { state: 'off' };
-  private networkConfig: Record<string, string> | null = null;
+  private networkConfig: RouterConfig | null = null;
   private relayProbes = { attempted: 0, completed: 0, failed: 0 };
   private relayAnswered = false;
   private verificationRetry = new Map<string, number>();
@@ -115,7 +117,7 @@ export class BrowserBackend {
     this.log.info('worker_init', 'browser core worker created');
   }
 
-  configure(config: Record<string, string> | null): void {
+  configure(config: RouterConfig | null): void {
     if (JSON.stringify(config) !== JSON.stringify(this.networkConfig)) this.prewarm.cancel();
     this.networkConfig = config;
   }
@@ -836,7 +838,12 @@ export class BrowserBackend {
           // An unaccepted contact gets a bounded share of OPFS, like its file offers.
           const stored = contact.request !== 'incoming' || pendingInlineAllowed(state, contact.id, incoming.attachments);
           if (!stored) this.log.info('request_attachments_dropped', `${incoming.attachments.length} inline file(s) from ${this.who(peer)}`);
+          const policy = parseDownloadPolicy(state.ui.attachment_download_policy);
           if (stored) for (const attachment of incoming.attachments) {
+            if (!autoDownloads(policy, attachment.name, attachment.data.length)) {
+              (row.declined_inline ??= []).push({ name: attachment.name, size: attachment.data.length });
+              continue;
+            }
             const storage = await this.storeBytes(new Uint8Array(attachment.data));
             state.attachments.push({ id: allocate(state), message_id: row.id, name: attachment.name, size: attachment.data.length, storage });
           }
@@ -972,7 +979,7 @@ export class BrowserBackend {
 
   async invoke(command: string, args: Args = {}): Promise<unknown> {
     if (command === 'init') {
-      this.configure(args.config as Record<string, string> | null);
+      this.configure(args.config as RouterConfig | null);
       if (typeof args.wasm_ms === 'number' && Number.isFinite(args.wasm_ms) && args.wasm_ms >= 0) this.wasmMs = args.wasm_ms;
       this.log.info('init', this.networkConfig ? 'network config received' : 'started without network config');
       return null;
@@ -1171,6 +1178,7 @@ export class BrowserBackend {
       return this.transact(next => acknowledgeDeliveryExpiryNotices(next, args.messageIds as number[]), true);
     }
     if (command === 'get_attachment_privacy') return state.ui.attachment_privacy !== 'false';
+    if (command === 'get_attachment_download_policy') return encodeDownloadPolicy(parseDownloadPolicy(state.ui.attachment_download_policy));
     if (command === 'my_card') return { sign_pk: identity.sign_pk, dh_pk: identity.dh_pk };
     if (command === 'my_bundle') return JSON.parse(engine.bundle_info());
     if (command === 'qr_svg') return contact_qr_svg(text(args, 'text'));
@@ -1249,11 +1257,10 @@ export class BrowserBackend {
     if (command === 'list_media_contact' || command === 'list_media_group') {
       const contact = command === 'list_media_contact' ? number(args, 'contactId') : null;
       const group = command === 'list_media_group' ? text(args, 'groupId') : null;
-      const times = new Map(state.messages.filter(row => visible(row) && sameScope(row, contact, group)).map(row => [row.id, row]));
-      return state.attachments.filter(file => times.has(file.message_id)).sort((a, b) => b.message_id - a.message_id)
-        .slice(0, args.limit === undefined ? 200 : number(args, 'limit'))
-        .map(file => ({ id: file.id, message_id: file.message_id, name: file.name, size: file.size, sent_at: times.get(file.message_id)!.sent_at, spoiler: readCard(times.get(file.message_id)!.body)?.kind === 'spoiler' }));
+      const limit = Math.max(0, Math.min(5000, args.limit === undefined ? 200 : number(args, 'limit')));
+      return mediaItems(state, contact, group, limit, args.bySize === true);
     }
+    if (command === 'chat_storage') return chatStorage(state);
     if (command === 'message_position') { const index = state.messages.filter(value => visible(value) && !isActivity(value) && sameScope(value, typeof args.contactId === 'number' ? args.contactId : null, typeof args.groupId === 'string' ? args.groupId : null)).reverse().findIndex(value => value.id === args.messageId); return index < 0 ? null : index; }
     if (command === 'send_message' || command === 'send_group_message' || command === 'forward_message') {
       const currentEngine = engine, store = this.files!;
@@ -1277,10 +1284,11 @@ export class BrowserBackend {
         throw error;
       }
     }
-    const replaceRecovery = ['change_passphrase', 'enroll_passkey', 'delete_message', 'delete_contact', 'decline_contact_request', 'delete_group', 'clear_dm_chat', 'clear_message_history'].includes(command);
+    const replaceRecovery = ['change_passphrase', 'enroll_passkey', 'delete_message', 'delete_contact', 'decline_contact_request', 'delete_group', 'clear_dm_chat', 'clear_message_history', 'remove_attachments'].includes(command);
     const fileEvents: CoreEvent[] = [];
     const result = await this.transact(async (next, core) => {
       const value = this.mutate(command, args, next, core);
+      if (command === 'accept_incoming_files') await acceptHeldFiles(next, this.identity!, number(args, 'messageId'), this.files!, fileEvents, text(args, 'fileId'));
       if (command === 'accept_contact_request') {
         const contact = getContact(next, number(args, 'id'));
         forgetRequestObligations(next, contact.id);
@@ -1389,6 +1397,7 @@ export class BrowserBackend {
       }
       return null;
     }
+    if (command === 'remove_attachments') return removeAttachmentContent(state, args.attachmentIds as number[]);
     if (command === 'acknowledge_deletion_notices') {
       acknowledgeBrowserDeletion(state, number(args, 'contactId'), args.messageIds as number[]);
       return null;
@@ -1442,6 +1451,16 @@ export class BrowserBackend {
     }
     if (command === 'pin_chat' || command === 'unpin_chat') { const target = args.contactId != null ? getContact(state, number(args, 'contactId')) : state.groups.find(value => value.id === args.groupId); if (!target) throw new Error('Conversation not found'); target.pinned_at = command === 'pin_chat' ? Date.now() : null; return null; }
     if (command === 'set_attachment_privacy') { state.ui.attachment_privacy = args.enabled === false ? 'false' : 'true'; this.log.debug('settings_update', 'attachment_privacy'); return null; }
+    if (command === 'set_attachment_download_policy') {
+      const policy = text(args, 'policy');
+      if (policy.length > 256) throw new Error('Invalid download policy');
+      state.ui.attachment_download_policy = encodeDownloadPolicy(parseDownloadPolicy(policy));
+      this.log.debug('settings_update', 'attachment_download_policy');
+      return null;
+    }
+    // The tap itself is applied in `transact` (it stores the file asynchronously).
+    if (command === 'accept_incoming_files') return null;
+    if (command === 'decline_incoming_files') { declineHeldFiles(state, this.identity!, number(args, 'messageId'), [], text(args, 'fileId')); return null; }
     if (command === 'set_auto_update' && args.enabled === false) return null;
     if (command === 'press_button' || command === 'press_group_button') {
       const contactId = command === 'press_button' ? number(args, 'contactId') : null;

@@ -13,6 +13,12 @@ export type FileTransfer = WireFileOffer & {
    * acknowledged by the peer (outgoing). Empty once finished or not started. */
   held: string;
   attachment_id: number | null;
+  /** Incoming and `offered` only: held by the download policy until the
+   * recipient taps "download" (unset: waiting for the contact's acceptance). */
+  awaiting_tap?: boolean;
+  ready_for_parts?: boolean;
+  ready_sent_at?: number;
+  decline_pending?: boolean;
   storage: StoredBlob | null; final_index: number; final_sent_at: number;
   /** Outgoing: part index -> local time the relay stored its letter. Bounded
    * by the per-recipient window; a lost part is encrypted again, never resent. */
@@ -39,7 +45,7 @@ export type WirePayload = {
   files: WireFileOffer[]; file_chunk: WireFileChunk | null; file_ack: WireFileAck | null; file_cancel: number[] | null;
   dm: { kind: number; reference: { author: number[]; origin: number; sent_at: number } } | null;
 };
-export type StoredMessage = Message & { richActivity?: boolean; pendingReply?: { author: string; origin: number }; origin: number; author: string; deletion?: {
+export type StoredMessage = Message & { declined_inline?: Array<{name: string; size: number}>; richActivity?: boolean; pendingReply?: { author: string; origin: number }; origin: number; author: string; deletion?: {
   local_at: number | null; remote_at: number | null; local_seen: boolean; remote_seen: boolean; ack_pending: boolean;
 };
   /** Reports (kinds 5/6/7) still to send to the contact about this message. */
@@ -431,7 +437,7 @@ export function redactMessage(state: BrowserState, row: StoredMessage, local: bo
   // `at` is the peer's clock for a remote deletion: the notice shows it, but
   // the row's own deletion time stays local, as in the native database.
   row.deleted_at ??= local ? at : Date.now(); row.read = true;
-  delete row.pendingReply;
+  delete row.pendingReply; delete row.declined_inline;
   row.body = ''; row.buttons = null; row.console = null; row.reply_to = null; row.expires_at = null;
   // What the contact reported doing with it goes with it, and so do our own
   // reports about it that have not been encrypted yet.
@@ -529,7 +535,7 @@ export function expireHistory(state: BrowserState, now = Date.now()): boolean {
     if (row.deleted_at != null || row.expires_at === null || row.expires_at > now) continue;
     expired.add(row.id);
     if (row.group_id === null) redactMessage(state, row, true, now);
-    else { delete row.pendingReply; row.body = ''; row.buttons = null; row.console = null; row.reply_to = null; row.deleted_at = now; row.read = true; }
+    else { delete row.pendingReply; delete row.declined_inline; row.body = ''; row.buttons = null; row.console = null; row.reply_to = null; row.deleted_at = now; row.read = true; }
   }
   if (!expired.size) return false;
   state.attachments = state.attachments.filter(file => !expired.has(file.message_id));

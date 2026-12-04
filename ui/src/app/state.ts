@@ -1307,6 +1307,11 @@ export class Store {
     await this.loadPinned(target);
   }
 
+  /** Local copies of files were deleted: an open chat redraws those messages. */
+  attachmentsRemoved(messageIds: number[]): void {
+    for (const mid of messageIds) this.fileArrived.update((v) => ({ mid, n: v.n + 1 }));
+  }
+
   requestScrollTo(target: ChatTarget, messageId: number): void {
     this.scrollNonce++;
     this.scrollToMessage.set({ target, messageId, nonce: this.scrollNonce });
@@ -1614,6 +1619,8 @@ export class Store {
       });
     } else if ('MessageDeleted' in e) {
       const deleted = e.MessageDeleted;
+      this.fileArrived.update(v => ({mid:deleted.message_id,n:v.n+1}));
+      this.organizerChanged.update(n => n+1);
       const target: ChatTarget = { kind: 'contact', id: deleted.contact_id };
       const key = targetKey(target);
       if (!sameTarget(this.selectedChat.get(), target) || this.contentLocked) {

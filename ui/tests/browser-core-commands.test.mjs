@@ -85,6 +85,33 @@ test('direct and group typing coalesce separately and media respects scope, orde
   assert.deepEqual(await rpc('list_media_group', { groupId: group, limit: 0 }), []);
 });
 
+test('gallery names the sender, hides expired files, and local removal keeps text, siblings and moving files', async () => {
+  const { backend, rpc, group, peer } = setup();
+  const { state } = backend;
+  state.messages.push({ ...state.messages[0], id: 7, expires_at: Date.now() - 1 });
+  state.attachments = [
+    { id: 21, message_id: 2, size: 10, name: 'small' },
+    { id: 22, message_id: 2, size: 900, name: 'big' },
+    { id: 23, message_id: 7, size: 5000, name: 'expired' },
+    { id: 24, message_id: 3, size: 70, name: 'group file' },
+  ];
+  state.transfers.push({ peer: peer.sign_pk, message_id: 3, incoming: true, status: 'receiving', attachment_id: 24,
+    file_id: Array(16).fill(5), name: 'group file', size: 70, sha256: Array(32).fill(0), chunk_size: 70, held: '',
+    storage: null, final_index: 0, final_sent_at: 0 });
+  const bySize = await rpc('list_media_contact', { contactId: 1, limit: 10, bySize: true });
+  assert.deepEqual(bySize.map(file => file.id), [22, 21], 'an expired message lists no file');
+  assert.equal(bySize[0].sender_sign_pk, peer.sign_pk); assert.equal(bySize[0].outgoing, false);
+  assert.deepEqual((await rpc('list_media_contact', { contactId: 1, limit: 10 })).map(file => file.id), [22, 21]);
+  assert.deepEqual((await rpc('chat_storage')).map(chat => [chat.contact_id, chat.group_id, chat.files, chat.bytes]),
+    [[1, null, 2, 910], [null, group, 1, 70]]);
+  const result = await rpc('remove_attachments', { attachmentIds: [22, 24, 99] });
+  assert.deepEqual(result, { removed: 1, skipped: 2, freed: 900, message_ids: [2] });
+  assert.deepEqual(state.attachments.map(file => file.id), [21, 24]);
+  assert.equal(state.messages.find(row => row.id === 2).body, 'reply');
+  assert.deepEqual((await rpc('list_media_contact', { contactId: 1, limit: 10 })).map(file => file.id), [21]);
+  await assert.rejects(rpc('remove_attachments', { attachmentIds: [0] }), /Invalid attachment selection/);
+});
+
 test('deleting for both hides local history immediately and forgets the session after the wipe is deposited', async () => {
   const { backend, rpc, peer, forgotten } = setup();
   await rpc('delete_contact', { id: 1, forBoth: true });
@@ -249,4 +276,39 @@ test('group activity arriving before its original resolves once and a duplicate 
   assert.deepEqual(root.changes.map(item => [item.sender_sign_pk, item.body]), [[peer.sign_pk, change]]);
   assert.equal(rows.some(row => row.body === change), false);
   assert.equal(backend.state.messages.find(row => row.body === change).read, true);
+});
+
+test('download commands keep legacy bytes out of storage and accept one file from an incoming message', async () => {
+  const { backend, rpc, peer } = setup();
+  backend.state.nextId = 50;
+  const allocations = [];
+  backend.files = { async create(size, chunk_size) {
+    allocations.push(size);
+    return { id: 'aa'.repeat(32), key: '00'.repeat(72), size, chunk_size };
+  } };
+  await rpc('set_attachment_download_policy', { policy: 'image=0' });
+  assert.match(await rpc('get_attachment_download_policy'), /image=0/);
+  await rpc('send_typing', { contactId: peer.id, typing: true });
+  const template = backend.state.outbox[0].payload;
+  const offers = [1, 2].map(id => ({
+    file_id: Array(16).fill(id), name: 'picture.png', size: 1, chunk_size: 196608, sha256: Array(32).fill(7),
+  }));
+  const receive = async (byte, payload) => {
+    backend.engine.decrypt = () => JSON.stringify({ sign_pk: peer.sign_pk, dh_pk: peer.dh_pk, payload });
+    await backend.receive(peer.sign_pk, Uint8Array.of(byte));
+  };
+  await receive(100, { ...template, typing: null, origin_msg_id: 500, sent_at: Date.now(), body: 'Pictures', files: offers,
+    attachments: [{ name: 'legacy.png', data: [99] }] });
+  const msg = backend.state.messages.find(row => row.body === 'Pictures');
+  const files = async () => (await rpc('message_files', { messageIds: [msg.id] }))[msg.id];
+  assert.deepEqual(allocations, []);
+  assert.equal((await files()).attachments.length, 0);
+  assert.deepEqual((await files()).progress.map(row => row.status), ['held', 'held', 'cancelled']);
+  assert.deepEqual(msg.declined_inline, [{ name: 'legacy.png', size: 1 }]);
+  await rpc('accept_incoming_files', { messageId: msg.id, fileId: '02'.repeat(16) });
+  assert.deepEqual(allocations, [1]);
+  await rpc('decline_incoming_files', { messageId: msg.id, fileId: '01'.repeat(16) });
+  assert.equal((await files()).progress.find(file => file.file_id === '01'.repeat(16)).status, 'cancelled');
+  assert.equal((await files()).progress.find(file => file.file_id === '02'.repeat(16)).status, 'receiving');
+  assert.deepEqual(backend.state.outbox.filter(item => item.payload?.file_ack).map(item => item.payload.file_ack.file_id), [offers[1].file_id]);
 });

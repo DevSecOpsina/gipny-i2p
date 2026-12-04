@@ -30,10 +30,10 @@ ui.mockIPC((cmd, args) => {
   if (cmd === 'log_settings' && logSettings instanceof Error) return Promise.reject(logSettings);
   const responses = {
     get_contact_note: '', get_contact_folders: [], get_avatar_choices: {}, get_chat_prefs: { ttlSecs: null, ttlChosen: true },
-    list_attachments: [], files_progress: [], list_group_members: [], list_media_contact: [], list_media_group: [],
+    list_attachments: [], files_progress: [], list_group_members: [], list_media_contact: [], list_media_group: [], chat_storage: [], list_personal_items: [],
     link_stats: { our_hops: 2, their_hops: 2, padded: true, route: 'relay', rtt_ms: null }, get_relay_info: null, get_relay_address: '', my_b32: '',
     update_configured: false, list_apk_artifacts: { version: '0.4.18', artifacts: [] },
-    current_version: '0.4.18', get_attachment_privacy: true, get_clear_on_lock: false,
+    current_version: '0.4.18', get_attachment_privacy: true, get_attachment_download_policy: '', get_clear_on_lock: false,
     get_agent_mode: null, get_router_settings: { transit: 'balanced', upnp: 'on' },
     log_settings: logSettings,
     my_bundle: { sign_pk: 'a'.repeat(64), dh_pk: 'b'.repeat(64), signed_prekey: 'c'.repeat(64), signed_prekey_sig: 'd'.repeat(128), one_time_prekey: null },
@@ -1440,6 +1440,76 @@ test('closed search/media modals reject late plaintext and image responses', asy
   }
 });
 
+test('the media gallery opens a spoiler in chat without fetching its preview or disclosing its name', async () => {
+  const previous = { listMediaContact: Api.listMediaContact, loadAttachment: Api.loadAttachment };
+  const loads = [], store = chatStore(), app = new App(store); document.body.append(app.el);
+  Api.listMediaContact = async () => [{ id: 9, message_id: 7, name: 'confidential.png', spoiler: true,
+    size: 512, sent_at: Date.now(), outgoing: false, expires_at: null }];
+  Api.loadAttachment = async id => { loads.push(id); return ''; };
+  try {
+    let media;
+    app.openModal(close => (media = new ui.MediaModal(store, { kind: 'contact', id: 1 }, close)).el);
+    await tick();
+    const tile = media.grid.querySelector('.media-tile');
+    assert.equal(tile.textContent, t('rich.spoiler'));
+    assert.doesNotMatch(tile.outerHTML, /confidential/);
+    assert.deepEqual(loads, []);
+    const scroll = [];
+    store.requestScrollTo = (target, id) => scroll.push([target, id]);
+    tile.querySelector('button').click();
+    assert.deepEqual(scroll, [[{ kind: 'contact', id: 1 }, 7]]);
+  } finally { app.destroy(); Object.assign(Api, previous); }
+});
+
+test('media gallery names senders, drops expired files and confirms before deleting local copies', async () => {
+  const previous = { media: Api.listMediaGroup, remove: Api.removeAttachments, storage: Api.chatStorage };
+  const store = chatStore(), app = new App(store); document.body.append(app.el); await tick();
+  const now = Date.now(), carol = 'c'.repeat(64);
+  store.groupMembers.set(new Map([['team', [{ sign_pk: carol, name: 'Carol', is_self: false }]]]));
+  let rows = [
+    { id: 1, message_id: 11, name: 'mine.txt', size: 2048, sent_at: now, outgoing: true, sender_sign_pk: null, expires_at: null },
+    { id: 2, message_id: 12, name: 'theirs.txt', size: 1024, sent_at: now, outgoing: false, sender_sign_pk: carol, expires_at: null },
+    { id: 3, message_id: 13, name: 'short.txt', size: 10, sent_at: now, outgoing: false, sender_sign_pk: carol, expires_at: now + 50 },
+  ];
+  const removed = [];
+  Api.listMediaGroup = async () => rows.filter(row => !row.expires_at || row.expires_at > Date.now());
+  Api.removeAttachments = async ids => {
+    removed.push(ids); rows = rows.filter(row => !ids.includes(row.id));
+    return { removed: ids.length, skipped: 0, freed: 2048, message_ids: [11] };
+  };
+  Api.chatStorage = async () => [{ contact_id: null, group_id: 'team', files: 2, bytes: 3072 }, { contact_id: 1, group_id: null, files: 1, bytes: 5 }];
+  try {
+    let media, asked = 0;
+    app.openModal((close) => {
+      media = new ui.MediaModal(store, { kind: 'group', id: 'team' }, close, { manage: true, confirm: async () => ++asked > 1 });
+      return media.el;
+    });
+    await tick();
+    const names = () => [...media.grid.querySelectorAll('.media-from')].map(node => node.textContent);
+    assert.deepEqual(names(), [t('chat.you'), 'Carol', 'Carol']);
+    await new Promise(resolve => setTimeout(resolve, 800));
+    assert.deepEqual(names(), [t('chat.you'), 'Carol'], 'a file leaves the gallery when its message expires');
+    const box = media.grid.querySelector('.media-check');
+    box.checked = true; box.dispatchEvent(new win.Event('change'));
+    assert.equal(media.removeBtn.disabled, false);
+    media.removeBtn.click(); await tick();
+    assert.deepEqual(removed, [], 'nothing is deleted before the person confirms');
+    media.removeBtn.click(); await tick(); await tick();
+    assert.deepEqual(removed, [[1]]);
+    assert.equal(store.fileArrived.get().mid, 11, 'open chats are told which message lost a file');
+    assert.deepEqual(names(), ['Carol']);
+
+    let storage;
+    app.openModal((close) => { storage = new ui.StorageModal(store, app, close); return storage.el; });
+    await tick();
+    const rowsText = [...storage.list.querySelectorAll('.storage-row')].map(row => row.querySelector('.storage-name').textContent);
+    assert.deepEqual(rowsText, ['Team', 'Alice <script>']);
+    assert.ok(storage.status.textContent.includes('3'), 'the total covers every chat');
+  } finally {
+    app.destroy(); Api.listMediaGroup = previous.media; Api.removeAttachments = previous.remove; Api.chatStorage = previous.storage;
+  }
+});
+
 test('closed context menus release document handlers and do not attach them after a delayed open', async () => {
   const add = document.addEventListener, remove = document.removeEventListener;
   const owned = new Map();
@@ -1717,7 +1787,8 @@ test('a spoiler hides text and image metadata until revealed and conceals both a
     const button = key => [...row().querySelectorAll('button')].find(b => b.textContent === t(key));
     await tick();
     assert.doesNotMatch(row().textContent, /Confidential picture|private-photo/);
-    assert.deepEqual(queried, []);
+    store.fileArrived.set({ mid: 7, n: 1 }); await tick();
+    assert.deepEqual(queried, [], 'a background file event cannot fetch hidden metadata');
     button('rich.reveal').click(); await tick();
     assert.match(row().textContent, /Confidential picture/);
     assert.match(row().textContent, /private-photo/);
@@ -1730,6 +1801,29 @@ test('a spoiler hides text and image metadata until revealed and conceals both a
     await new Promise(resolve => setTimeout(resolve, 60));
     assert.equal(row(), null);
   } finally { app.destroy(); Api.messageFiles = previous; }
+});
+
+test('revealing a spoiler shows the held file and requires a separate download tap', async () => {
+  setLang('en');
+  const store = chatStore(), root = store.messages.get().get('contact:1')[0];
+  store.messages.set(new Map([['contact:1', [{ ...root, body: ui.cardBody({ kind: 'spoiler', text: 'Picture' }) }]]]));
+  const previous = { messageFiles: Api.messageFiles, acceptIncomingFiles: Api.acceptIncomingFiles }, accepts = [], fileId = '01'.repeat(16);
+  Api.messageFiles = async () => ({ 7: { attachments: [], progress: [
+    { name: 'private.png', size: 1, done: 0, total: 1, incoming: true, status: accepts.length ? 'receiving' : 'held', file_id: fileId },
+  ] } });
+  Api.acceptIncomingFiles = async (...args) => { accepts.push(args); };
+  const app = new App(store); document.body.append(app.el);
+  try {
+    const row = () => app.el.querySelector('.msg[data-mid="7"]');
+    const button = key => [...row().querySelectorAll('button')].find(b => b.textContent === t(key));
+    await tick();
+    assert.equal(button('files.download'), undefined);
+    button('rich.reveal').click(); await tick();
+    assert.match(row().textContent, /private.png/);
+    assert.deepEqual(accepts, []);
+    button('files.download').click(); await tick();
+    assert.deepEqual(accepts, [[7, fileId]]);
+  } finally { app.destroy(); Object.assign(Api, previous); }
 });
 
 test('group notification filter accepts selected identity, own replies and followed threads', async () => {

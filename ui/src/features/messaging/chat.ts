@@ -682,6 +682,10 @@ export class ChatView extends View {
     return message !== undefined && message.deleted_at == null && (message.expires_at == null || message.expires_at > Date.now());
   }
 
+  private canShowFiles(id: number): boolean {
+    return this.isMessageLive(id) && (this.revealed.has(id) || readCard(this.messageById(id)!.body)?.kind !== 'spoiler');
+  }
+
   private releaseImage(attachmentId: number): void {
     this.imageClosers.get(attachmentId)?.();
     this.imageClosers.delete(attachmentId);
@@ -1136,6 +1140,9 @@ export class ChatView extends View {
             if (concealed) this.revealed.add(m.id);
             else {
               this.revealed.delete(m.id);
+              this.fileCache.delete(m.id);
+              this.attachmentCache.delete(m.id);
+              this.fileVersions.set(m.id, (this.fileVersions.get(m.id) ?? 0) + 1);
               for (const [attachmentId, messageId] of this.imageMessages) if (messageId === m.id) this.releaseImage(attachmentId);
             }
             this.renderLog();
@@ -1430,6 +1437,7 @@ export class ChatView extends View {
   }
 
   private queueFiles(id: number): void {
+    if (!this.canShowFiles(id)) return;
     this.fileQueue.add(id);
     if (this.fileBatchPending || this.disposed) return;
     this.fileBatchPending = true;
@@ -1440,7 +1448,7 @@ export class ChatView extends View {
   private async fetchFiles(): Promise<void> {
     // A message deleted or scrolled out of this chat while queued leaves the
     // queue too; left behind, it re-armed this batch forever (a busy loop).
-    for (const id of [...this.fileQueue]) if (!this.isMessageLive(id)) this.fileQueue.delete(id);
+    for (const id of [...this.fileQueue]) if (!this.canShowFiles(id)) this.fileQueue.delete(id);
     const ids = [...this.fileQueue].slice(0, 500);
     ids.forEach(id => this.fileQueue.delete(id));
     const versions = new Map(ids.map(id => [id, this.fileVersions.get(id) ?? 0]));
@@ -1450,10 +1458,14 @@ export class ChatView extends View {
       if (this.disposed) return;
       let changed = false;
       for (const id of ids) {
-        if (!this.isMessageLive(id)) continue;
+        if (!this.canShowFiles(id)) continue;
         if ((this.fileVersions.get(id) ?? 0) !== versions.get(id)) { this.fileQueue.add(id); continue; }
         // No entry means no files: cache that, or rendering asks again forever.
         const files = result[id] ?? { attachments: [], progress: [] };
+        // A file removed from this device must not stay on screen as a preview.
+        for (const [attachmentId, messageId] of [...this.imageMessages]) {
+          if (messageId === id && !files.attachments.some(file => file.id === attachmentId)) this.releaseImage(attachmentId);
+        }
         this.fileCache.set(id, files); this.attachmentCache.set(id, files.attachments);
         // Re-render a row only when what it shows changes.
         if (JSON.stringify(files) !== (this.drawnFiles.get(id) ?? NO_FILES)) { this.renderedSignatures.delete(id); changed = true; }
@@ -1463,7 +1475,7 @@ export class ChatView extends View {
       // Keep unknown transfers pending, never fabricate an empty completed file.
       if (!this.disposed && this.fileRetryTimer === null) this.fileRetryTimer = window.setTimeout(() => {
         this.fileRetryTimer = null;
-        ids.forEach(id => { if (this.isMessageLive(id)) this.queueFiles(id); });
+        ids.forEach(id => { if (this.canShowFiles(id)) this.queueFiles(id); });
       }, 3000);
     } finally {
       this.fileBatchPending = false;
@@ -1472,9 +1484,8 @@ export class ChatView extends View {
   }
 
   private loadAttachmentsFor(msgId: number, container: HTMLElement): void {
-    if (!this.isMessageLive(msgId)) return;
+    if (!this.canShowFiles(msgId)) return;
     const message = this.messageById(msgId);
-    if (message && readCard(message.body)?.kind === 'spoiler' && !this.revealed.has(msgId)) return;
     const files = this.fileCache.get(msgId);
     this.drawnFiles.set(msgId, files ? JSON.stringify(files) : NO_FILES);
     if (!files) { this.queueFiles(msgId); return; }
@@ -1488,7 +1499,7 @@ export class ChatView extends View {
     container.classList.toggle('file-sending', sending);
     // Metadata ACK never substitutes for file-part ACK in the displayed status.
     if (progress.some(file => !file.incoming && file.status !== 'complete')) container.querySelector('.msg-meta')?.remove();
-    const labelFor = (status: import('../../app/api').FileProgress['status'], incoming: boolean): string => tr(status === 'waiting' ? 'files.waiting_contact' : status === 'sending' ? 'files.sending' : status === 'receiving' ? 'files.receiving' : status === 'failed' ? 'files.failed' : status === 'cancelled' ? 'files.cancelled' : incoming ? 'files.complete' : 'files.delivered');
+    const labelFor = (status: import('../../app/api').FileProgress['status'], incoming: boolean): string => tr(status === 'held' ? 'files.held' : status === 'waiting' ? (incoming ? 'files.waiting_contact' : 'files.waiting_recipient') : status === 'sending' ? 'files.sending' : status === 'receiving' ? 'files.receiving' : status === 'failed' ? 'files.failed' : status === 'cancelled' ? 'files.cancelled' : incoming ? 'files.complete' : 'files.delivered');
     if (progress.length) {
       const box = h('div', { class: 'msg-files-moving', 'data-files-mid': String(msgId) });
       for (const file of progress) {
@@ -1499,10 +1510,24 @@ export class ChatView extends View {
           moving && h('div', { class: 'file-progress-track', role: 'progressbar', 'aria-label': file.name, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, h('div', { class: 'file-progress-bar', style: `width:${pct}%` })),
           h('div', { class: 'file-progress-label' }, labelFor(file.status, file.incoming), moving ? ` · ${pct}%` : ''),
         );
-        if (!file.incoming && moving && file.cancelable !== false) row.appendChild(h('button', { class: 'file-progress-cancel', type: 'button', onClick: async () => {
+        if (!file.incoming && (moving || file.status === 'waiting') && file.cancelable !== false) row.appendChild(h('button', { class: 'file-progress-cancel', type: 'button', onClick: async () => {
           try { await Api.cancelFiles(msgId); this.invalidateFiles(msgId); }
           catch (error) { this.store.showToast(tr('chat.cancel_failed') + errorText(error), true); }
         } }, tr('chat.cancel')));
+        // The download policy kept this file back: nothing is fetched until the tap.
+        if (file.incoming && file.status === 'held' && file.file_id) {
+          const fileId = file.file_id;
+          const tap = (label: string, call: (id: number) => Promise<void>, failed: 'files.download_failed' | 'chat.cancel_failed'): HTMLElement =>
+            h('button', { class: 'btn', type: 'button', onClick: async () => {
+              row.querySelectorAll('button').forEach(each => { (each as HTMLButtonElement).disabled = true; });
+              try { await call(msgId); }
+              catch (error) { this.store.showToast(tr(failed) + errorText(error), true); }
+              this.invalidateFiles(msgId);
+            } }, label);
+          row.appendChild(h('div', { class: 'file-progress-actions' },
+            tap(tr('files.download'), id => Api.acceptIncomingFiles(id, fileId), 'files.download_failed'),
+            tap(tr('files.decline'), id => Api.declineIncomingFiles(id, fileId), 'chat.cancel_failed')));
+        }
         box.appendChild(row);
       }
       container.appendChild(box);
@@ -1527,7 +1552,7 @@ export class ChatView extends View {
   }
 
   private async playVoiceClip(id: number, messageId: number): Promise<void> {
-    if (!this.isMessageLive(messageId)) return;
+    if (!this.canShowFiles(messageId)) return;
     this.imageClosers.get(id)?.();
     let closed = false;
     let url: string | undefined;
@@ -1537,7 +1562,7 @@ export class ChatView extends View {
         playbackSpeedButton(media),
         h('button', { class: 'btn', onClick: close }, tr('common.close')));
       void Api.loadAttachment(id).then(encoded => {
-        if (closed || !this.isMessageLive(messageId)) return;
+        if (closed || !this.canShowFiles(messageId)) return;
         const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
         url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
         bytes.fill(0);
@@ -1551,12 +1576,12 @@ export class ChatView extends View {
   }
 
   private async openImageLazy(attId: number, name: string, messageId: number): Promise<void> {
-    if (!this.isMessageLive(messageId) || (readCard(this.messageById(messageId)!.body)?.kind === 'spoiler' && !this.revealed.has(messageId))) return;
+    if (!this.canShowFiles(messageId)) return;
     let url = this.imageDataCache.get(attId);
     if (!url) {
       try {
         const b64 = await Api.loadAttachment(attId);
-        if (!this.isMessageLive(messageId) || (readCard(this.messageById(messageId)!.body)?.kind === 'spoiler' && !this.revealed.has(messageId))) return;
+        if (!this.canShowFiles(messageId)) return;
         const bytes = Uint8Array.from(atob(b64), (character) => character.charCodeAt(0));
         const blob = new Blob([bytes], { type: mimeFromName(name) });
         bytes.fill(0);
@@ -1860,7 +1885,9 @@ export class ChatView extends View {
   }
 
   private openMedia(): void {
-    this.app.openModal((close) => new MediaModal(this.store, this.target, close).el);
+    this.app.openModal((close) => new MediaModal(this.store, this.target, close, {
+      confirm: (title, body) => this.app.confirm(title, body, true),
+    }).el);
   }
 
   private openForward(m: Message): void {

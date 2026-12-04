@@ -784,6 +784,13 @@ a:hover { text-decoration: underline; }
   font-size: 11px; padding: 2px 6px; cursor: pointer;
 }
 .file-progress-cancel:hover { border-color: var(--amber); }
+/* Download policy: the tap that lets a held file in, or turns it away. */
+.file-progress-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.file-progress-actions .btn { min-height: 32px; padding: 4px 12px; font-size: 12px; }
+.file-progress.held .file-progress-label { color: var(--amber); opacity: 1; }
+/* Settings: one row per file category. */
+.download-policy-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.download-policy-row input { width: 96px; }
 .attachment {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 4px 8px;
@@ -1401,6 +1408,34 @@ a:hover { text-decoration: underline; }
   display: flex; justify-content: space-between;
   font-size: 10px;
   color: var(--text-faint);
+}
+.media-from {
+  font-size: 10px;
+  color: var(--text-dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.media-toolbar {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  margin-bottom: 8px;
+}
+.media-toolbar .btn[aria-pressed="true"] { border-color: var(--border-bright); color: var(--text); }
+.media-tile { position: relative; }
+.media-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.media-check { display: none; position: absolute; top: 12px; left: 12px; z-index: 1; width: 18px; height: 18px; }
+.media-grid.is-selecting .media-check { display: block; }
+.media-tile.is-selected { border-color: var(--border-bright); box-shadow: inset 0 0 0 1px var(--border-bright); }
+.storage-list { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; max-height: 60vh; overflow: auto; }
+.storage-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  width: 100%; padding: 10px 12px; text-align: start;
+  border: 1px solid var(--border); background: transparent; color: inherit; cursor: pointer;
+}
+.storage-row:hover, .storage-row:focus-visible { border-color: var(--border-bright); }
+.storage-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.storage-size { flex: 0 0 auto; font-size: 12px; color: var(--text-dim); }
+.media-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 12px;
 }
 .btn-sm {
   padding: 2px 6px;

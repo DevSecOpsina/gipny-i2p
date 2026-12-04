@@ -1,4 +1,5 @@
 import type { CoreEvent, FileProgress } from '../../app/api';
+import { autoDownloads, parseDownloadPolicy } from '../../app/download-policy';
 import { MAX_FILE_BYTES, type FileStorage } from './storage';
 import {
   allocate, base64, canSendControls, fileSendSlots, countBits, firstClear, fromBase64, hasBit, hex, lastSet, OUTBOX_LIMIT, payload, queueReceipt,
@@ -114,7 +115,7 @@ function makeRoom(state: BrowserState): void {
 export function offerOutgoingFile(state: BrowserState, messageId: number, peer: string, offer: WireFileOffer, attachmentId: number, now = Date.now()): void {
   makeRoom(state);
   if (state.transfers.length >= TRANSFER_LIMIT) throw new Error('File history limit reached');
-  state.transfers.push({ ...offer, peer, message_id: messageId, incoming: false, status: 'sending', held: '', attachment_id: attachmentId, storage: null, final_index: 0, final_sent_at: 0, flight: {}, progress_at: now, deposited_at: 0 });
+  state.transfers.push({ ...offer, peer, message_id: messageId, incoming: false, status: 'sending', ready_for_parts: false, held: '', attachment_id: attachmentId, storage: null, final_index: 0, final_sent_at: 0, flight: {}, progress_at: now, deposited_at: 0 });
 }
 
 // ---- Receiver ----
@@ -181,9 +182,12 @@ function stop(state: BrowserState, own: PublicIdentity, file: FileTransfer, stat
     item.file = undefined;
     return true;
   });
-  if (notify && wasActive) { const letter = payload(own, state.displayName); letter.file_cancel = file.file_id; queueReceipt(state, file.peer, letter); }
+  if (notify && wasActive) {
+    const letter = payload(own, state.displayName); letter.file_cancel = file.file_id;
+    if (!queueReceipt(state, file.peer, letter) && file.awaiting_tap && status === 'cancelled') file.decline_pending = true;
+  }
   const contact = state.contacts.find(c => c.sign_pk === file.peer);
-  if (contact) events.push({ FileFailed: { message_id: file.message_id, contact_id: contact.id, reason: status === 'cancelled' ? 'Transfer cancelled' : 'File verification or browser storage limit' } });
+  if (contact && !(file.awaiting_tap && status === 'cancelled' && notify)) events.push({ FileFailed: { message_id: file.message_id, contact_id: contact.id, reason: status === 'cancelled' ? 'Transfer cancelled' : 'File verification or browser storage limit' } });
 }
 
 async function applyPart(state: BrowserState, own: PublicIdentity, file: FileTransfer, index: number, data: Uint8Array, sentAt: number, storage: FileStorage, events: CoreEvent[]): Promise<WirePayload | null> {
@@ -225,7 +229,9 @@ export function finishFileVerification(state: BrowserState, own: PublicIdentity,
   queueReceipt(state, peer, ack);
 }
 
-export async function acceptFileOffers(state: BrowserState, own: PublicIdentity, peer: string, messageId: number, offers: WireFileOffer[], storage: FileStorage, events: CoreEvent[]): Promise<void> {
+/** `confirmed`: the recipient tapped "download", so the download policy does
+ * not hold the offer again. */
+export async function acceptFileOffers(state: BrowserState, own: PublicIdentity, peer: string, messageId: number, offers: WireFileOffer[], storage: FileStorage, events: CoreEvent[], confirmed = false): Promise<void> {
   const refuse = (offer: WireFileOffer): void => { const letter = payload(own, state.displayName); letter.file_cancel = offer.file_id; queueReceipt(state, peer, letter); };
   for (const offer of offers) {
     const existing = state.transfers.find(f => f.peer === peer && idOf(f) === idOf(offer));
@@ -247,6 +253,15 @@ export async function acceptFileOffers(state: BrowserState, own: PublicIdentity,
       state.earlyParts = state.earlyParts.filter(p => p.peer !== peer || p.file_id !== idOf(file));
       continue;
     }
+    // The recipient's download rule: no storage, no receipt and no early part
+    // until they tap; the sender's window stays at what was already in flight.
+    if (!confirmed && !autoDownloads(parseDownloadPolicy(state.ui.attachment_download_policy), offer.name, offer.size)) {
+      const waiting = state.transfers.filter(f => f.incoming && active(f));
+      if (waiting.length >= 64 || waiting.filter(f => f.peer === peer).length >= 16) { refuse(offer); continue; }
+      file.status = 'offered'; file.held = ''; file.awaiting_tap = true; state.transfers.push(file);
+      state.earlyParts = state.earlyParts.filter(p => p.peer !== peer || p.file_id !== idOf(file));
+      continue;
+    }
     const receiving = state.transfers.filter(f => f.incoming && (f.status === 'receiving' || f.status === 'verifying'));
     let refused = receiving.length >= 64 || receiving.filter(f => f.peer === peer).length >= 16;
     if (!refused) { try { file.storage = await storage.create(offer.size, offer.chunk_size, fileReservations(state)); } catch { refused = true; } }
@@ -264,7 +279,7 @@ export async function acceptFileOffers(state: BrowserState, own: PublicIdentity,
           if (ack) { queueReceipt(state, peer, ack); answered = true; }
         } finally { data.fill(0); }
       }
-      if (!answered && file.status === 'receiving') { const ready = payload(own, state.displayName); ready.file_ack = receipt(file, 0, 0, true); queueReceipt(state, peer, ready); }
+      if (!answered && file.status === 'receiving') sendReady(state, own, file, Date.now());
     }
     state.earlyParts = state.earlyParts.filter(p => p.peer !== peer || p.file_id !== idOf(file));
   }
@@ -342,13 +357,14 @@ export async function receiveFileControl(state: BrowserState, own: PublicIdentit
       const row = state.messages.find(row => row.id === file.message_id);
       if (!row || row.group_id !== null || row.author !== peer || row.origin !== reference.origin || row.sent_at !== reference.sent_at) throw new Error('File belongs to another message');
     }
-    if (file?.status === 'offered') return null;
+    if (file && (file.status === 'offered' || !state.messages.some(row => row.id === file.message_id && visible(row)))) return null;
     if (file) {
       const data = new Uint8Array(chunk.data);
       try { return await applyPart(state, own, file, chunk.index, data, p.sent_at, storage, events); } finally { data.fill(0); }
     }
     const closed = closedFile(state, peer, id, true);
     if (closed) return closedAnswer(state, own, closed, chunk.file_id, chunk.index, p.sent_at);
+    if (Object.values(parseDownloadPolicy(state.ui.attachment_download_policy)).some(limit => limit < MAX_WIRE_BYTES)) return null;
     state.earlyParts = state.earlyParts.filter(part => part.at > now - 5 * 60 * 1000);
     const old = state.earlyParts.find(part => part.peer === peer && part.file_id === id && part.index === chunk.index);
     if (!old && state.earlyParts.length < 4 && state.earlyParts.filter(part => part.peer === peer).length < 2) {
@@ -362,6 +378,7 @@ export async function receiveFileControl(state: BrowserState, own: PublicIdentit
     const file = state.transfers.find(f => f.peer === peer && !f.incoming && idOf(f) === hex(a.file_id));
     if (!file || file.status !== 'sending') return null;
     applyFileReceipt(file, a, now);
+    file.ready_for_parts = true;
     if (countBits(readBits(file.held, partCount(file))) === partCount(file)) { file.status = 'complete'; file.held = ''; file.flight = {}; }
     dropHeldParts(state, file);
     progress(file, state, events);
@@ -381,11 +398,11 @@ type Sendable = { file: FileTransfer; attachment: StoredAttachment };
 function sendable(state: BrowserState, live: Set<number>): Sendable[] {
   const attachments = new Map(state.attachments.map(a => [a.id, a]));
   const contacts = new Map(state.contacts.map(c => [c.sign_pk, c]));
-  // Parts follow the offer: wait until the message letter to that peer was answered.
+  // Wait for both the message receipt and the file receipt from this particular peer.
   const offered = new Set(state.outbox.filter(item => item.row !== null).map(item => `${item.peer}:${item.row}`));
   const out: Sendable[] = [];
   for (const file of state.transfers) {
-    if (file.incoming || file.status !== 'sending' || !live.has(file.message_id)) continue;
+    if (file.incoming || !file.ready_for_parts || file.status !== 'sending' || !live.has(file.message_id)) continue;
     const contact = contacts.get(file.peer);
     const attachment = file.attachment_id === null ? undefined : attachments.get(file.attachment_id);
     if (!contact || contact.trust === 2 || contact.request === 'incoming' || !attachment || offered.has(`${file.peer}:${file.message_id}`)) continue;
@@ -441,7 +458,7 @@ export function chunkSource(state: BrowserState, item: Outbox): { file: FileTran
   if (!item.file) return null;
   const file = state.transfers.find(f => f.peer === item.peer && !f.incoming && f.status === 'sending' && idOf(f) === item.file!.id);
   const attachment = file && state.attachments.find(a => a.id === file.attachment_id);
-  if (!file || !attachment || partHeld(file, item.file.index) || !state.messages.some(row => row.id === file.message_id && visible(row))) return null;
+  if (!file || !file.ready_for_parts || !attachment || partHeld(file, item.file.index) || !state.messages.some(row => row.id === file.message_id && visible(row))) return null;
   return { file, attachment, index: item.file.index };
 }
 /** Inline legacy attachments only; OPFS parts are read by FileStorage. */
@@ -493,21 +510,51 @@ export function stalledFiles(state: BrowserState, now: number): FileTransfer[] {
   return state.transfers.filter(file => !file.incoming && file.status === 'sending' && file.progress_at !== undefined
     && ((file.deposited_at ?? 0) > file.progress_at && now - file.progress_at > FILE_SILENT_MS || now - file.progress_at > FILE_ABANDON_MS));
 }
+function sendReady(state: BrowserState, own: PublicIdentity, file: FileTransfer, now: number): void {
+  const ack = payload(own, state.displayName);
+  ack.file_ack = receipt(file, 0, 0, true);
+  queueReceipt(state, file.peer, ack);
+  file.ready_sent_at = now;
+}
+
+function canResume(state: BrowserState, file: FileTransfer): boolean {
+  return file.incoming && file.status === 'receiving' && canSendControls(state, file.peer)
+    && state.messages.some(row => row.id === file.message_id && visible(row));
+}
+
+function readyDue(state: BrowserState, file: FileTransfer, now: number): boolean {
+  return file.incoming && file.status === 'receiving' && now - (file.ready_sent_at ?? 0) >= 60_000
+    && doneParts(file) === 0 && canResume(state, file);
+}
+
+function declineDue(state: BrowserState, file: FileTransfer): boolean {
+  return file.decline_pending === true && state.outbox.length < OUTBOX_LIMIT && canSendControls(state, file.peer)
+    && state.messages.some(row => row.id === file.message_id && visible(row));
+}
+
 export function failStalledFiles(state: BrowserState, own: PublicIdentity, now: number, events: CoreEvent[]): void {
   for (const file of stalledFiles(state, now)) stop(state, own, file, 'failed', events, true);
+  for (const file of state.transfers) {
+    if (readyDue(state, file, now)) sendReady(state, own, file, now);
+    if (declineDue(state, file)) {
+      const letter = payload(own, state.displayName); letter.file_cancel = file.file_id;
+      if (queueReceipt(state, file.peer, letter)) delete file.decline_pending;
+    }
+  }
 }
 /** Cheap pump check for time-driven file work no transaction triggered:
  * an overdue part (cleared by the transaction) or a transfer to give up. */
 export function fileWorkDue(state: BrowserState, now: number): boolean {
   return state.transfers.some(file => !file.incoming && file.status === 'sending'
-    && Object.values(file.flight ?? {}).some(at => now - at >= fileRto(file))) || stalledFiles(state, now).length > 0;
+    && Object.values(file.flight ?? {}).some(at => now - at >= fileRto(file))) || stalledFiles(state, now).length > 0
+    || state.transfers.some(file => readyDue(state, file, now) || declineDue(state, file));
 }
 
 /** On profile open: incoming transfers report their state (`resumed`); our
  * own in-flight parts restart their timers instead of all going again now. */
 export function resumeFiles(state: BrowserState, own: PublicIdentity, now = Date.now()): void {
   for (const file of state.transfers) {
-    if (file.incoming && file.status === 'receiving') { const ack = payload(own, state.displayName); ack.file_ack = receipt(file, 0, 0, true); queueReceipt(state, file.peer, ack); }
+    if (canResume(state, file)) sendReady(state, own, file, now);
     if (!file.incoming && file.status === 'sending') for (const key of Object.keys(file.flight ?? {})) file.flight![key] = now;
   }
 }
@@ -516,8 +563,30 @@ export function cancelBrowserFiles(state: BrowserState, own: PublicIdentity, mes
   for (const file of state.transfers) if (file.message_id === messageId && active(file)) stop(state, own, file, 'cancelled', events, true);
 }
 
+/** The recipient's tap: fetch the files of a message the download policy held. */
+export async function acceptHeldFiles(state: BrowserState, own: PublicIdentity, messageId: number, storage: FileStorage, events: CoreEvent[], fileId: string): Promise<void> {
+  const held = state.transfers.filter(file => file.incoming && file.status === 'offered' && file.awaiting_tap && file.message_id === messageId && idOf(file) === fileId);
+  for (const file of held) {
+    if (!state.messages.some(row => row.id === messageId && visible(row))) continue;
+    // A request still unaccepted keeps its offers bounded: the contact's own gate.
+    if (!canSendControls(state, file.peer)) continue;
+    state.transfers = state.transfers.filter(f => f !== file);
+    const { file_id, name, size, sha256, chunk_size } = file;
+    await acceptFileOffers(state, own, file.peer, messageId, [{ file_id, name, size, sha256, chunk_size }], storage, events, true);
+  }
+}
+
+/** The refusal: forget the held files and tell their senders to stop. */
+export function declineHeldFiles(state: BrowserState, own: PublicIdentity, messageId: number, events: CoreEvent[], fileId: string): void {
+  if (!state.messages.some(row => row.id === messageId && visible(row))) return;
+  for (const file of state.transfers) {
+    if (file.incoming && file.status === 'offered' && file.awaiting_tap && file.message_id === messageId && idOf(file) === fileId) stop(state, own, file, 'cancelled', events, true);
+  }
+}
+
 export async function acceptPendingFiles(state: BrowserState, own: PublicIdentity, peer: string, storage: FileStorage, events: CoreEvent[]): Promise<void> {
-  const waiting = state.transfers.filter(file => file.peer === peer && file.status === 'offered');
+  // Files the policy holds wait for their own tap, not for the contact's acceptance.
+  const waiting = state.transfers.filter(file => file.peer === peer && file.status === 'offered' && !file.awaiting_tap);
   for (const file of waiting) {
     if (!state.messages.some(row => row.id === file.message_id && visible(row))) continue;
     state.transfers = state.transfers.filter(f => f !== file);
@@ -554,14 +623,36 @@ export function pruneFiles(state: BrowserState, own: PublicIdentity, now = Date.
   state.earlyParts = state.earlyParts.filter(part => contacts.has(part.peer) && part.at > now - 5 * 60 * 1000);
 }
 
+/** Attachments whose file is still being sent or received. Their local copy
+ * must stay until the transfer ends or is cancelled. */
+export function movingAttachmentIds(state: BrowserState): Set<number> {
+  return new Set(state.transfers.flatMap(file => file.attachment_id !== null && active(file) ? [file.attachment_id] : []));
+}
+
+/** Forget the finished transfers of attachments removed locally. Their ids
+ * stay closed, so a late part or a repeated offer cannot bring the file back. */
+export function releaseAttachmentTransfers(state: BrowserState, attachmentIds: ReadonlySet<number>): void {
+  closeTransfers(state, new Set(state.transfers.filter(file => file.attachment_id !== null && attachmentIds.has(file.attachment_id) && !active(file))));
+}
+
 export function browserFileProgress(state: BrowserState, messageId: number): FileProgress[] {
   // A group file has one transfer per recipient; show the least advanced peer.
   const byFile = new Map<string, FileTransfer[]>();
   for (const file of state.transfers) if (file.message_id === messageId) { const list = byFile.get(idOf(file)) ?? []; list.push(file); byFile.set(idOf(file), list); }
-  return [...byFile.values()].map(files => {
+  const rows: FileProgress[] = [...byFile.values()].map(files => {
     const first = files[0]!;
     const done = Math.min(...files.map(doneParts));
-    const status: FileProgress['status'] = files.some(f => f.status === 'failed') ? 'failed' : files.some(f => f.status === 'cancelled') ? 'cancelled' : files.some(f => f.status === 'offered') ? 'waiting' : files.every(f => f.status === 'complete') ? 'complete' : first.incoming ? 'receiving' : 'sending';
-    return { name: first.name, size: first.size, done, total: partCount(first), incoming: first.incoming, cancelable: true, status };
+    let status: FileProgress['status'];
+    if (files.some(f => f.status === 'failed')) status = 'failed';
+    else if (files.some(f => f.status === 'cancelled')) status = 'cancelled';
+    else if (files.some(f => f.status === 'offered' && f.awaiting_tap)) status = 'held';
+    else if (files.every(f => f.status === 'complete')) status = 'complete';
+    else if (files.some(f => f.status === 'offered') || files.every(f => f.status === 'complete' || f.ready_for_parts === false)) status = 'waiting';
+    else status = first.incoming ? 'receiving' : 'sending';
+    return { ...(first.incoming ? { file_id: idOf(first) } : {}), name: first.name, size: first.size, done, total: partCount(first), incoming: first.incoming, cancelable: true, status };
   });
+  for (const file of state.messages.find(row => row.id === messageId && visible(row))?.declined_inline ?? []) {
+    rows.push({ ...file, done: 0, total: 1, incoming: true, cancelable: false, status: 'cancelled' });
+  }
+  return rows;
 }
