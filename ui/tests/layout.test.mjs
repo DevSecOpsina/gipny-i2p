@@ -9,20 +9,47 @@ await server.listen();
 const base = `http://127.0.0.1:${server.httpServer.address().port}`;
 const browser = await chromium.launch({ headless: true, ...(process.env.GIPNY_CHROMIUM ? { executablePath: process.env.GIPNY_CHROMIUM } : {}) });
 const sizes = [{ width: 360, height: 740 }, { width: 412, height: 892 }, { width: 768, height: 1024 }, { width: 1100, height: 720 }];
-const scenes = ['list', 'chat', 'console', 'agent', 'settings', 'identity', 'add-contact', 'auth', 'select', 'unlock', 'boot'];
+const menuSizes = [sizes[0], { width: 740, height: 360 }];
+const scenes = ['list', 'chat', 'ctx', 'console', 'agent', 'settings', 'identity', 'add-contact', 'auth', 'select', 'unlock', 'boot'];
 const artifacts = process.env.GIPNY_LAYOUT_ARTIFACTS;
 if (artifacts) await mkdir(artifacts, { recursive: true });
 const results = [];
 const jobs = [];
 for (const lang of ['en', 'ru', 'uk', 'de', 'km', 'vi', 'hi', 'zh', 'es']) {
-  for (const scene of scenes) for (const viewport of sizes) {
-    for (const theme of ['light', 'dark']) for (const osk of [false, true]) jobs.push({ scene, theme, osk, viewport, lang });
+  for (const scene of scenes) for (const viewport of scene === 'ctx' ? menuSizes : sizes) {
+    if (lang !== 'en' && ['list', 'chat'].includes(scene) && viewport.width !== 360) continue;
+    // The message menu is a pointer-driven overlay; the on-screen keyboard has its own matrix (keyboard-layout.test.mjs).
+    for (const theme of ['light', 'dark']) for (const osk of scene === 'ctx' ? [false] : [false, true]) jobs.push({ scene, theme, osk, viewport, lang });
   }
 }
 function measure({ scene, viewport }) {
   const root = document.documentElement, vw = root.clientWidth;
   const location = `(${root.lang}, ${scene}, ${viewport.width}x${viewport.height})`;
   const offenders = [];
+  if (scene === 'ctx') {
+    const menu = document.querySelector('.ctx-menu[role="menu"]');
+    const items = menu?.querySelectorAll('[role="menuitem"]');
+    if (!items?.length) {
+      offenders.push(`Missing message menu or menu items ${location}`);
+    } else {
+      const box = menu.getBoundingClientRect();
+      if (box.left < 0 || box.right > vw || box.top < 0 || box.bottom > root.clientHeight) {
+        offenders.push(`Menu outside viewport ${location}: ${JSON.stringify(box)}`);
+      }
+      const top = box.top + menu.clientTop, left = box.left + menu.clientLeft;
+      const scrollable = menu.scrollHeight > menu.clientHeight && getComputedStyle(menu).overflowY === 'auto';
+      const initialScroll = menu.scrollTop;
+      for (const item of items) {
+        if (scrollable) menu.scrollTop += item.getBoundingClientRect().top - top;
+        const rect = item.getBoundingClientRect();
+        if (!rect.width || !rect.height || rect.left < left - 1 || rect.right > left + menu.clientWidth + 1 ||
+            rect.top < top - 1 || rect.bottom > top + menu.clientHeight + 1) {
+          offenders.push(`Unreachable menu item ${location}: ${item.textContent}`);
+        }
+      }
+      menu.scrollTop = initialScroll;
+    }
+  }
   for (const el of document.body.querySelectorAll('*')) {
     const rect = el.getBoundingClientRect();
     if (!rect.width && !rect.height) continue;
@@ -74,12 +101,14 @@ function measure({ scene, viewport }) {
 async function run() {
   const context = await browser.newContext();
   if (process.env.GIPNY_LAYOUT_TIMEOUT_MS) context.setDefaultTimeout(Number(process.env.GIPNY_LAYOUT_TIMEOUT_MS));
-  const page = await context.newPage();
   const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
   try {
     while (jobs.length) {
       const job = jobs.shift();
+      // A fresh page per job: the app keeps history entries for chats and dialogs, and a
+      // navigation that starts while the previous document's back() is pending is aborted.
+      const page = await context.newPage();
+      page.on('pageerror', error => errors.push(error.message));
       const { scene, theme, osk, viewport, lang } = job;
       const label = `${scene}-${theme}-${lang}-${viewport.width}x${viewport.height}${osk ? '-osk' : ''}`;
       errors.length = 0;
@@ -88,8 +117,9 @@ async function run() {
       await page.goto(`${base}/dev/frame.html?${params}`);
       if (scene === 'boot') await page.waitForSelector('.boot-card');
       else await page.waitForSelector(`[data-preview-ready="${scene}"]`);
-      const field = page.locator(scene === 'list' ? '.sidebar-search' : 'input.input:not([type="hidden"]), textarea').filter({ visible: true }).first();
-      if (osk && await field.count()) {
+      const sceneField = { list: '.sidebar-search', chat: '.chat-input textarea' }[scene];
+      const field = page.locator(sceneField ?? 'input.input:not([type="hidden"]), textarea').filter({ visible: true }).first();
+      if (osk && (sceneField || await field.count())) {
         await field.focus();
         await page.waitForSelector('.osk:not([hidden])');
       }
@@ -114,10 +144,12 @@ async function run() {
         const expanded = await measureStep('security');
         result.expandedNeed = expanded.need;
       } else if (scene === 'list') {
+        assert.ok(await page.locator('.contact').getByText('99+', { exact: true }).count(), `${label}: missing 99+ badge`);
         await page.locator('.sidebar-actions .icon-btn-accent').click();
         await page.waitForSelector('.ctx-menu');
         await measureStep('menu');
       } else if (scene === 'chat') {
+        assert.ok(await page.locator('.msg .rich-controls button:nth-of-type(6)').count(), `${label}: missing six reactions on one message`);
         await page.locator('.history-chip').click();
         await page.waitForSelector('.history-options:not(.hidden), .history-prompt:not(.hidden)');
         await measureStep('history');
@@ -129,6 +161,7 @@ async function run() {
       }
       if (failed) console.error(label, JSON.stringify(result), errors);
       if (results.length % 40 === 0) console.log(`layout: checked ${results.length} combinations`);
+      await page.close();
     }
   } finally { await context.close(); }
 }

@@ -11,7 +11,7 @@
  * Not part of the production bundle: Vite builds from index.html only.
  *
  * Query parameters of /dev/frame.html:
- *   scene = list | chat | console | settings | identity | add-contact | agent | auth | boot
+ *   scene = list | chat | ctx | console | settings | identity | add-contact | agent | auth | boot
  *           | select (stay on the profile list) | unlock (stay on the passphrase)
  *   theme = light | dark
  *   lang = en | ru | uk | de | km | vi | hi | zh | es
@@ -24,6 +24,7 @@ import { t, setLang, LANGS } from '../src/features/localization/i18n';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import type { AgentMaster, Attachment, Contact, Group, GroupMember, Message } from '../src/app/api';
 import { CONSOLE_COMMAND, CONSOLE_GRANT, CONSOLE_OUTPUT, encodeCard } from '../src/app/api';
+import { changeBody, REACTIONS } from '../src/features/messaging/rich-message';
 import { demoFixtures } from './demo';
 import { previewUpdates } from './update-mock';
 import { emit } from '@tauri-apps/api/event';
@@ -33,6 +34,8 @@ const requestedLang = params.get('lang');
 const language = LANGS.find(({ id }) => id === requestedLang);
 if (language) setLang(language.id);
 const scene = params.get('scene') ?? 'list';
+const isChat = scene === 'chat' || scene === 'ctx';
+const isDemo = params.get('demo') === '1';
 // ?osk=1 brings up the app's own keyboard in a frame that has a mouse (a
 // desktop preview), and focuses the scene's field so the panel is in view.
 const withOsk = params.get('osk') !== null;
@@ -115,6 +118,9 @@ const msg = (p: Partial<Message> & { body: string }): Message => ({
 });
 
 const LONG_TOKEN = 'sha256:' + 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'.repeat(2);
+const yesterday = new Date(now - 50 * min);
+yesterday.setDate(yesterday.getDate() - 1);
+const burst = Math.floor(now / min) * min - 9 * min;
 
 const byContact: Record<number, Message[]> = {
   1: [
@@ -130,11 +136,20 @@ const byContact: Record<number, Message[]> = {
     msg({ contact_id: 1, outgoing: true, body: 'как там бэкап?', sent_at: now - 3 * min }),
   ],
   2: [
-    msg({ contact_id: 2, body: 'привет! карточку релея пришлю ниже', sent_at: now - 50 * min }),
-    msg({ contact_id: 2, body: encodeCard(DEST, hex('c3'), hex('d4'), undefined, RELAY), sent_at: now - 49 * min }),
+    msg({ contact_id: 2, body: 'привет! карточку релея пришлю ниже', sent_at: yesterday.getTime() }),
+    msg({ contact_id: 2, body: encodeCard(DEST, hex('c3'), hex('d4'), undefined, RELAY), sent_at: yesterday.getTime() + min }),
     msg({ contact_id: 2, outgoing: true, body: 'получил. контрольная сумма образа:\n' + LONG_TOKEN, sent_at: now - 45 * min }),
     msg({ contact_id: 2, body: 'ок, вот ссылка на инструкцию http://' + B32 + '/docs/installation/linux/systemd-unit-with-a-very-long-path-segment-that-never-ends.html', sent_at: now - 44 * min }),
-    msg({ contact_id: 2, outgoing: true, body: 'фото со стенда', sent_at: now - 10 * min }),
+    msg({
+      contact_id: 2, outgoing: true, body: 'фото со стенда', sent_at: now - 10 * min,
+      changes: REACTIONS.map((emoji, i) => ({
+        body: changeBody({ kind: 'reaction', emoji, enabled: true }, i + 1),
+        outgoing: false, sender_sign_pk: contacts[1]!.sign_pk, sent_at: burst + i * 1000,
+      })),
+    }),
+    msg({ contact_id: 2, body: 'вижу стенд', sent_at: burst }),
+    msg({ contact_id: 2, body: 'сверяю версию', sent_at: burst + 15_000 }),
+    msg({ contact_id: 2, body: 'запускаю проверку', sent_at: burst + 30_000 }),
     msg({ contact_id: 2, body: 'выглядит хорошо 👍', sent_at: now - 1 * min, buttons: [[{ text: 'Подтвердить выкладку на прод', callback_data: 'ok' }, { text: 'Отложить', callback_data: 'later' }]] }),
   ],
   3: [msg({ contact_id: 3, body: 'ping', sent_at: now - 90 * min })],
@@ -172,7 +187,7 @@ let folders = JSON.stringify([
 ]);
 
 // ?demo=1 swaps the hostile fixtures for presentable ones, in place.
-if (params.get('demo') === '1') {
+if (isDemo) {
   const demo = demoFixtures(requestedLang === 'en' ? 'en' : 'ru', now, hex, msg, DEST);
   contacts.splice(0, contacts.length, ...demo.contacts);
   groups.splice(0, groups.length, ...demo.groups);
@@ -211,7 +226,7 @@ mockIPC(async (cmd, payload) => {
     case 'get_relay_info': return {
       hosted: relayStarting ? { state: 'starting' } : { state: 'ready', address: RELAY },
     };
-    case 'list_unreachable_contacts': return scene === 'chat' && params.get('demo') !== '1' ? [2] : [];
+    case 'list_unreachable_contacts': return isChat && !isDemo ? [2] : [];
     case 'get_agent_mode': return agentMaster;
     case 'get_router_settings': return { transit: 'balanced', upnp: 'on' };
     case 'update_configured': case 'current_version': case 'check_update':
@@ -255,8 +270,10 @@ mockIPC(async (cmd, payload) => {
     case 'get_contact': return contacts.find((c) => c.id === num(a, 'id')) ?? null;
     case 'list_groups': return groups;
     case 'list_group_members': return members;
-    case 'list_muted': return [];
-    case 'unread_count': return num(a, 'contactId') === 2 ? 1 : 0;
+    case 'list_muted': return isDemo ? [] : ['contact:4'];
+    case 'unread_count':
+      if (!isDemo && num(a, 'contactId') === 1) return 120;
+      return num(a, 'contactId') === 2 ? 1 : 0;
     case 'group_unread_count': return 2;
     // Newest first, as the core returns them; the store reverses.
     case 'list_messages': {
@@ -361,7 +378,15 @@ async function drive(): Promise<void> {
     await waitFor(() => document.querySelector<HTMLElement>('.chat-header'));
   };
 
-  if (scene === 'chat') await openContact(chatWith);
+  if (isChat) await openContact(chatWith);
+  if (scene === 'ctx') {
+    const message = await waitFor(() => document.querySelector<HTMLElement>('.msg.out[data-mid]'));
+    if (!message) throw new Error('No outgoing message for the context menu preview');
+    message.scrollIntoView({ block: 'center' });
+    const rect = message.getBoundingClientRect();
+    message.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true,
+      clientX: rect.right - 1, clientY: rect.top + rect.height / 2 }));
+  }
   if (scene === 'console' || scene === 'agent') {
     await openContact(serverName);
     if (scene === 'console') (await waitFor(() => byText('.agent-controls button', t('chat.mode_console'))))?.click();
@@ -376,7 +401,8 @@ async function drive(): Promise<void> {
   if (withOsk) {
     // The scene's view may rebuild its form once data arrives; focus the
     // field that is there once the dust settles, and again if it was replaced.
-    const field = (): HTMLElement | null => document.querySelector<HTMLElement>('.chat-input textarea') ?? document.querySelector<HTMLElement>('input.input, textarea');
+    const field = (): HTMLElement | null => scene === 'list' ? document.querySelector('.sidebar-search')
+      : document.querySelector<HTMLElement>('.chat-input textarea') ?? document.querySelector<HTMLElement>('input.input, textarea');
     await waitFor(field);
     await new Promise((resolve) => setTimeout(resolve, 800));
     field()?.focus();
