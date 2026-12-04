@@ -898,10 +898,19 @@ a:hover { text-decoration: underline; }
   color: var(--text-faint); font-size: 10px;
   letter-spacing: 0.05em;
 }
-.chat-input-meta .ttl-row {
-  display: flex; align-items: center; gap: 8px; min-width: 0;
+.chat-input .rich-draft[hidden] { display: none; }
+.history-controls { position: relative; margin-inline-start: auto; }
+.chat-input-meta .history-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 10px; border-radius: 999px; font-size: inherit;
 }
-.ttl-note { color: var(--text-dim); }
+.history-options {
+  position: absolute; inset-inline-end: 0; bottom: calc(100% + 6px); z-index: 3;
+  display: grid; gap: 10px; padding: 12px; color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface); box-shadow: var(--shadow-card);
+}
+.history-lifetime { display: grid; gap: 4px; }
 .view-once-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-input-meta .ttl-picker { display: flex; gap: 4px; }
 .ttl-duration, .ttl-units {
@@ -2110,6 +2119,7 @@ button.contact { width: 100%; text-align: start; }
 }
 .chat.console .chat-input-meta,
 .chat.console .chat-attach,
+.chat.console .chat-send-options,
 .chat.console .chat-send > .ico,
 .chat.console .chat-send-label { display: none; }
 .chat.console .console-send-label { display: inline; }
@@ -2470,6 +2480,7 @@ button.contact { width: 100%; text-align: start; }
 .auth-local-data, .auth-duress-explanation { color: var(--text-dim); margin: 0 0 14px; overflow-wrap: anywhere; }
 .auth-other-profiles { margin-top: 10px; }
 :root[data-osk="shown"] .chat-input { min-height: 0; max-height: 100%; overflow-y: auto; }
+:root[data-osk="shown"] .history-options { position: static; }
 
 /* A 320px-high landscape viewport leaves too little room for four 42px
    rows and the chat chrome. Keep the actual chat as a scrollport, with a
@@ -2551,13 +2562,22 @@ select.input { width: 100%; text-overflow: ellipsis; }
   overflow-wrap: anywhere;
 }
 
-.history-prompt, .peer-history-note { color: var(--text); background: var(--surface); border-bottom: none; }
+.peer-history-note { color: var(--text); background: var(--surface); border-bottom: none; }
 /* Information, not a warning: most contacts write without a timer, so this
    line shows in most chats and must stay quiet. */
 .chat-notice.peer-timer-note { display: flex; align-items: center; gap: 6px; padding: 4px 16px; color: var(--text-dim); background: transparent; border-bottom: none; font-size: 11px; }
 .chat-notice.peer-timer-note svg { flex: 0 0 auto; opacity: .7; }
-.history-prompt { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.history-prompt > span { flex: 1 1 180px; }
+.history-prompt {
+  display: grid; gap: 8px; padding: clamp(12px, 3vw, 24px);
+  max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere;
+  background: #922b35; color: #fff;
+}
+.history-prompt h2 { margin: 0; color: inherit; font-size: clamp(18px, 3vw, 22px); }
+.history-prompt p { max-width: 72ch; margin: 0; line-height: 1.5; }
+.history-prompt-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.history-prompt .btn { min-height: 44px; border: 1px solid white; background: transparent; color: white; }
+.history-prompt .history-primary, .history-prompt .btn:hover { background: white; color: #76202a; }
+.history-prompt .btn:focus-visible { outline-color: white; }
 
 /* --- 2. Sizes follow the space, not three hard-coded screens ------------- */
 
@@ -2716,7 +2736,6 @@ select.input { width: 100%; text-overflow: ellipsis; }
   .chat-input-row .prompt { display: none; }
   .chat-input textarea { min-height: 44px; }
   .chat-input-meta { flex-wrap: wrap; gap: 6px; font-size: 12.5px; }
-  .chat-input-meta > span:first-child { display: none; }
 
   /* Modals become sheets: the full screen, their own scroll. */
   .modal-backdrop { align-items: stretch; }
@@ -2741,10 +2760,6 @@ select.input { width: 100%; text-overflow: ellipsis; }
 /* A phone on its side: height is what is scarce. */
 @media (max-height: 480px) and (orientation: landscape) {
   .chat-header, .sidebar-header { padding-top: calc(var(--safe-top) + 4px); padding-bottom: 4px; }
-  /* Only the "end-to-end encryption" label goes. The disappearing-message
-   * timer has to stay reachable here: it is on by default, and a row that
-   * vanishes in landscape would leave no way to turn it off. */
-  .chat-input-meta .chat-e2e { display: none; }
 }
 
 /* The checkbox and the button row of the sign-in forms; a phone tightens both. */
@@ -2999,7 +3014,7 @@ button { overflow-wrap: anywhere; }
 @media (max-width: 400px) and (min-height: 481px) {
   .chat:not(.console) .chat-input-row { flex-wrap: wrap; gap: 4px; }
   .chat:not(.console) .chat-input-row textarea { flex: 1 0 100%; }
-  .chat:not(.console) .chat-send { margin-left: auto; }
+  .chat:not(.console) .chat-send-options { margin-inline-start: auto; }
   .chat:not(.console) .chat-send-label { display: inline; }
 }
 @media (max-height: 480px) {

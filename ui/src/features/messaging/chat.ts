@@ -2,7 +2,7 @@ import { cardBody, plainBody, readCard, previewText, isChangeLive, changeBody, i
 import { cardControls, chooseMember, composeCard } from './rich-controls';
 import { openFollowedThreads, openThread } from './thread';
 import { ViewOnceChat } from './view-once';
-import { lifetimeControls } from './chat-preferences';
+import { lifetimeControls, lifetimeLabel } from './chat-preferences';
 import { DEFAULT_TTL_SECS } from '../../app/message-lifetime';
 import { errorText } from '../../app/error-text';
 import { t as tr } from '../localization/i18n';
@@ -38,10 +38,6 @@ interface PendingFile { name: string; path: string; size: number }
 const NO_FILES = JSON.stringify({ attachments: [], progress: [] });
 
 
-
-/** One reminder per launch, not one per chat opened. */
-let ttlNoticeShown = false;
-
 export class ChatView extends View {
   el: HTMLElement;
   private log: HTMLElement;
@@ -50,11 +46,11 @@ export class ChatView extends View {
   private input: HTMLTextAreaElement;
   private pending: PendingFile[] = [];
   private fileChips: HTMLElement;
-  private ttlSecs: number | null = DEFAULT_TTL_SECS;
+  private ttlSecs = DEFAULT_TTL_SECS;
   private viewOnce?: ViewOnceChat;
-  private ttlPicker: HTMLElement;
-  private ttlNote: HTMLElement;
-  private ttlRow: HTMLElement;
+  private historyOptions: HTMLElement;
+  private historyChip: HTMLButtonElement;
+  private historyChoice?: boolean | null;
   private peerNote: HTMLElement;
   private peerHistoryNote: HTMLElement;
   private historyPrompt: HTMLElement;
@@ -88,7 +84,7 @@ export class ChatView extends View {
   private replyTo: Message | null = null;
   private spoilerDraft = false;
   private mention: { sign_pk: string; name: string } | null = null;
-  private richDraft = h('button', { type: 'button', class: 'btn btn-sm btn-ghost', hidden: true, onClick: () => {
+  private richDraft = h('button', { type: 'button', class: 'btn btn-sm btn-ghost rich-draft', hidden: true, onClick: () => {
     this.mention = null; this.spoilerDraft = false; this.updateRichDraft();
   } });
   private revealed = new Set<number>();
@@ -273,14 +269,30 @@ export class ChatView extends View {
     this.fileChips = h('div', { class: 'msg-attachments', style: { marginTop: '0' } });
     this.replyChip = h('div', { class: 'reply-chip', style: { display: 'none' } });
     if (target.kind === 'contact') {
-      this.viewOnce = new ViewOnceChat(this.app, store, target.id, () => this.ttlSecs ?? DEFAULT_TTL_SECS);
+      this.viewOnce = new ViewOnceChat(this.app, store, target.id, () => this.ttlSecs);
       this.sub(store.viewOnceChanged, () => void this.viewOnce?.refresh(), true);
     }
-    this.ttlPicker = h('div', { class: 'ttl-picker' });
-    // Both exist before the first paint of the picker: it writes the note's text.
-    this.ttlNote = h('span', { class: 'ttl-note' });
-    this.ttlRow = h('div', { class: 'ttl-row' }, this.ttlNote, this.ttlPicker);
-    this.renderTtlPicker();
+    this.historyOptions = h('div', { class: 'history-options hidden', id: 'chat-history-options' });
+    this.historyChip = h('button', { class: 'btn btn-ghost btn-sm history-chip', type: 'button', disabled: true,
+      onClick: () => {
+        if (this.historyChoice === true) {
+          this.toggleLifetimeOptions(this.historyOptions.classList.contains('hidden'));
+        } else {
+          this.historyPrompt.classList.remove('hidden');
+          this.historyChip.setAttribute('aria-expanded', 'true');
+          this.historyPrompt.querySelector('button')?.focus();
+        }
+      } });
+    const historyControls = h('div', { class: 'history-controls', onKeydown: (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !this.historyOptions.classList.contains('hidden')) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.toggleLifetimeOptions(false);
+        this.historyChip.focus();
+      }
+    }, onFocusout: (event: FocusEvent) => {
+      if (event.relatedTarget instanceof Node && !historyControls.contains(event.relatedTarget)) this.toggleLifetimeOptions(false);
+    } }, this.historyChip, this.historyOptions);
 
     // Icon and label both; the stylesheet shows the label where the chat pane
     // has room for it and the icon alone where it does not.
@@ -337,7 +349,7 @@ export class ChatView extends View {
       this.promptEl.textContent = consoleMode ? '$' : '>';
       this.input.placeholder = placeholderFor(consoleMode);
       this.input.setAttribute('aria-label', tr(consoleMode ? 'chat.command' : 'chat.message'));
-      this.ttlRow.classList.toggle('hidden', consoleMode);
+      if (consoleMode) this.toggleLifetimeOptions(false);
       if (this.viewOnce) this.viewOnce.compose.hidden = consoleMode || !peer || peer.request !== 'none' || peer.trust === 2;
       this.replyChip.classList.toggle('hidden', consoleMode);
     };
@@ -380,11 +392,13 @@ export class ChatView extends View {
       this.unreachableNote.classList.toggle('hidden', !hit);
     }, true);
 
-    this.historyPrompt = h('div', { class: 'chat-notice history-prompt hidden', role: 'group',
-      'aria-label': tr('chat.save_history_prompt') },
-      h('span', null, tr('chat.save_history_prompt')),
-      h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onClick: () => void this.saveHistory(false) }, tr('chat.history_dont_save')),
-      h('button', { class: 'btn btn-sm', type: 'button', onClick: () => void this.saveHistory(true) }, tr('chat.history_save')));
+    this.historyPrompt = h('section', { class: 'history-prompt hidden', id: 'chat-history-prompt',
+      role: 'alertdialog', 'aria-modal': 'false', 'aria-labelledby': 'chat-history-title', 'aria-describedby': 'chat-history-description' },
+      h('h2', { id: 'chat-history-title' }, tr('chat.save_history_prompt')),
+      h('p', { id: 'chat-history-description' }, tr('chat.history_description')),
+      h('div', { class: 'history-prompt-actions' },
+        h('button', { class: 'btn btn-ghost history-primary', type: 'button', onClick: () => void this.saveHistory(false) }, tr('chat.history_dont_save')),
+        h('button', { class: 'btn btn-ghost', type: 'button', onClick: () => void this.saveHistory(true) }, tr('chat.history_save'))));
     this.peerHistoryNote = h('div', { class: 'chat-notice peer-history-note hidden', role: 'status' });
     // Message expiry and the peer's explicit history choice are separate.
     this.peerNote = h('div', { class: 'chat-notice peer-timer-note hidden' },
@@ -394,8 +408,6 @@ export class ChatView extends View {
     this.subs.push(Api.onChatPrefsChanged((prefs) => {
       this.prefsRevision++;
       this.updateHistoryPrompt(prefs);
-      const ttl = prefs.chatTtlSecs?.[targetKey(this.target)] ?? prefs.ttlSecs ?? DEFAULT_TTL_SECS;
-      if (ttl !== this.ttlSecs) { this.ttlSecs = ttl; this.renderTtlPicker(); }
     }));
     void this.loadPrefs();
 
@@ -430,7 +442,7 @@ export class ChatView extends View {
           this.input,
           supportsCapture() && h('button', { class: 'icon-btn voice-clip', title: tr('voice.clip'), 'aria-label': tr('voice.clip'), onClick: () => {
             recordClip(this.app, async file => {
-              if (!this.ttlPicker.querySelector('input')?.reportValidity()) return;
+              if (this.historyOptions.querySelector('input')?.reportValidity() === false) return;
               const epoch = this.draftEpoch;
               const data = await new Promise<string>((resolve, reject) => {
                 const reader = new FileReader();
@@ -447,18 +459,14 @@ export class ChatView extends View {
           } }, icon('microphone')),
           this.viewOnce?.compose ?? null,
           h('button', { class: 'icon-btn chat-attach', title: tr('chat.attach_file'), onClick: () => this.pickFiles() }, icon('attach')),
-          this.sendBtn = h('button', { class: 'btn chat-send', disabled: true, title: tr('chat.send'), 'aria-label': tr('chat.send'), onClick: () => this.send() }, icon('send', 18), h('span', { class: 'chat-send-label' }, tr('chat.send')), h('span', { class: 'console-send-label' }, '↵')),
-        ),
-        h('div', { class: 'chat-input-meta' },
-          h('span', { class: 'chat-e2e' }, icon('lock', 13), tr('about.end_to_end_encryption')),
-          h('button', { class: 'btn btn-sm btn-ghost', type: 'button', 'aria-haspopup': 'menu',
+          h('button', { class: 'icon-btn chat-send-options', type: 'button', 'aria-haspopup': 'menu',
             title: tr('organizer.send_options'), 'aria-label': tr('organizer.send_options'),
             onClick: (event: Event) => {
               const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
               ContextMenu.open(rect.left, rect.top, [
                 ...this.richMenu(),
                 ...(this.input.value.trim() && !this.pending.length && !this.replyTo ? [{ label: tr('organizer.schedule'), onClick: () => {
-                  const draft = this.input.value, body = this.draftBody(draft), ttlSecs = this.ttlSecs ?? DEFAULT_TTL_SECS;
+                  const draft = this.input.value, body = this.draftBody(draft), ttlSecs = this.ttlSecs;
                   scheduleDialog(this.app,this.store,tr('organizer.schedule'), async (profile,dueAt) => {
                     await personalInvoke('schedule_text',{ profile,dueAt,ttlSecs,body,
                       ...(this.target.kind === 'contact' ? {contactId:this.target.id} : {groupId:this.target.id}),
@@ -471,8 +479,12 @@ export class ChatView extends View {
                 } }] : []),
                 { label: tr('organizer.send_quiet'), onClick: () => void this.send(true) },
               ]);
-            } }, '⋯'),
-          this.ttlRow,
+            } }, icon('more')),
+          this.sendBtn = h('button', { class: 'btn chat-send', disabled: true, title: tr('chat.send'), 'aria-label': tr('chat.send'), onClick: () => this.send() }, icon('send', 18), h('span', { class: 'chat-send-label' }, tr('chat.send')), h('span', { class: 'console-send-label' }, '↵')),
+        ),
+        h('div', { class: 'chat-input-meta' },
+          h('span', { class: 'chat-e2e' }, icon('lock', 13), tr('about.end_to_end_encryption')),
+          historyControls,
         ),
       ),
     );
@@ -584,7 +596,7 @@ export class ChatView extends View {
     return {
       body: this.input.value, pending: [...this.pending], replyTo: this.replyTo,
       spoilerDraft: this.spoilerDraft, mention: this.mention,
-      ttlSecs: this.ttlSecs, history: [...this.consoleHistory], historyIndex: this.historyIndex,
+      history: [...this.consoleHistory], historyIndex: this.historyIndex,
       consoleDraft: this.consoleDraft, consoleClearedThrough: this.consoleClearedThrough,
       editingId: this.editingId,
       editBody: this.el.querySelector<HTMLTextAreaElement>('.edit-inline-textarea')?.value ?? this.editDraft,
@@ -598,7 +610,6 @@ export class ChatView extends View {
     this.pending = draft.pending;
     this.replyTo = draft.replyTo;
     this.spoilerDraft = draft.spoilerDraft; this.mention = draft.mention; this.updateRichDraft();
-    this.ttlSecs = draft.ttlSecs;
     this.consoleHistory = draft.history;
     this.historyIndex = draft.historyIndex;
     this.consoleDraft = draft.consoleDraft;
@@ -609,7 +620,6 @@ export class ChatView extends View {
     this.renderLog();
     this.renderFileChips();
     this.renderReplyChip();
-    this.renderTtlPicker();
     this.stickyBottom = draft.stickyBottom;
     requestAnimationFrame(() => { this.log.scrollTop = draft.stickyBottom ? this.log.scrollHeight : draft.scrollTop; });
   }
@@ -1731,7 +1741,11 @@ export class ChatView extends View {
     buttons.forEach((button) => { button.disabled = true; });
     try {
       await Api.updateChatPrefs({ saveHistory: { [targetKey(this.target)]: save } });
-      if (!this.disposed) this.historyPrompt.classList.add('hidden');
+      if (!this.disposed) {
+        this.historyPrompt.classList.add('hidden');
+        this.historyChip.setAttribute('aria-expanded', 'false');
+        if (document.activeElement === document.body || this.historyPrompt.contains(document.activeElement)) this.historyChip.focus();
+      }
     } catch {
       if (!this.disposed) this.store.showToast(tr('chat.history_save_failed'), true);
     } finally {
@@ -1741,45 +1755,64 @@ export class ChatView extends View {
   }
 
   private updateHistoryPrompt(prefs: ChatPrefs): void {
-    if (this.disposed) return;
-    this.historyPrompt.classList.toggle('hidden', !prefs.clearOnLock
-      || typeof prefs.saveHistory?.[targetKey(this.target)] === 'boolean');
+    const key = targetKey(this.target);
+    const choice = prefs.saveHistory?.[key] ?? (prefs.clearOnLock ? null : true);
+    if (choice !== this.historyChoice) {
+      this.historyChoice = choice;
+      this.historyPrompt.classList.toggle('hidden', choice !== null);
+      this.toggleLifetimeOptions(false);
+    }
+    const ttl = choice ? prefs.chatTtlSecs?.[key] ?? prefs.ttlSecs ?? DEFAULT_TTL_SECS : DEFAULT_TTL_SECS;
+    if (ttl !== this.ttlSecs) {
+      this.ttlSecs = ttl;
+      if (!this.historyOptions.classList.contains('hidden')) this.toggleLifetimeOptions(true);
+    }
+    this.historyChip.disabled = false;
+    const panel = choice ? this.historyOptions : this.historyPrompt;
+    this.historyChip.setAttribute('aria-controls', panel.id);
+    this.historyChip.setAttribute('aria-expanded', String(!panel.classList.contains('hidden')));
+    this.renderHistoryChip();
   }
 
-  private renderTtlPicker(): void {
-    this.ttlPicker.replaceChildren(...lifetimeControls(this.ttlSecs ?? DEFAULT_TTL_SECS, secs => this.setTtl(secs)));
-    this.ttlNote.textContent = tr('chat.ttl_label');
-    this.ttlRow.title = tr('chat.ttl_title');
+  private renderHistoryChip(): void {
+    const label = this.historyChoice ? lifetimeLabel(this.ttlSecs) : tr('chat.history_unsaved');
+    this.historyChip.replaceChildren(icon('lock', 14), label);
   }
 
-  /** Keep the choice with this chat for future messages. */
-  private setTtl(secs: number | null): void {
-    this.prefsRevision++;
+  private toggleLifetimeOptions(open: boolean): void {
+    this.historyOptions.classList.toggle('hidden', !open);
+    this.historyOptions.replaceChildren();
+    if (open) {
+      this.historyOptions.append(h('div', { class: 'history-lifetime' }, tr('chat.ttl_label'),
+        h('span', { class: 'ttl-picker', title: tr('chat.ttl_title') },
+          ...lifetimeControls(this.ttlSecs, secs => this.setTtl(secs)))),
+        h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onClick: () => void this.saveHistory(false) },
+          tr('chat.history_dont_save')));
+    }
+    if (this.historyChoice === true) this.historyChip.setAttribute('aria-expanded', String(open));
+  }
+
+  private setTtl(secs: number): void {
     this.ttlSecs = secs;
-    void Api.updateChatPrefs({ chatTtlSecs: { [targetKey(this.target)]: secs ?? DEFAULT_TTL_SECS } }).catch(() => {
-      // A preference that will not persist is worth saying out loud: the person
-      // would otherwise find the timer back where it started after a restart.
+    this.renderHistoryChip();
+    void Api.updateChatPrefs({ chatTtlSecs: { [targetKey(this.target)]: secs } }).catch(() => {
+      if (this.disposed) return;
       this.store.showToast(tr('chat.ttl_save_failed'), true);
+      void this.loadPrefs();
     });
   }
 
-  /** Read the saved timer, and on a profile that never chose one, say what the
-   * new default does rather than quietly starting to delete messages. */
   private async loadPrefs(): Promise<void> {
     const revision = this.prefsRevision;
     const prefs = await Api.getChatPrefs();
-    if (this.disposed || revision !== this.prefsRevision) return;
-    this.updateHistoryPrompt(prefs);
-    this.ttlSecs = prefs.chatTtlSecs?.[targetKey(this.target)] ?? prefs.ttlSecs ?? DEFAULT_TTL_SECS;
-    this.renderTtlPicker();
-    if (prefs.ttlChosen || ttlNoticeShown) return;
-    ttlNoticeShown = true;
-    this.store.showToast(tr('chat.ttl_default_notice'));
+    if (!this.disposed && revision === this.prefsRevision) this.updateHistoryPrompt(prefs);
   }
 
   private updateRichDraft(): void {
-    this.richDraft.hidden = !this.spoilerDraft && !this.mention;
-    this.richDraft.textContent = (this.spoilerDraft ? tr('rich.spoiler') : '@' + (this.mention?.name ?? '')) + ' ×';
+    const name = this.mention?.name.trim() || this.mention?.sign_pk.slice(0, 8);
+    const label = this.spoilerDraft ? tr('rich.spoiler') : name ? '@' + name : '';
+    this.richDraft.textContent = label ? label + ' ×' : '';
+    this.richDraft.hidden = !label;
   }
 
   private richMenu() {
@@ -1837,7 +1870,7 @@ export class ChatView extends View {
       }
       return;
     }
-    if (!this.ttlPicker.querySelector('input')?.reportValidity()) return;
+    if (this.historyOptions.querySelector('input')?.reportValidity() === false) return;
     const original = { text: this.input.value, files: this.pending, reply: this.replyTo, spoiler: this.spoilerDraft, mention: this.mention };
     const epoch = this.draftEpoch;
     try {

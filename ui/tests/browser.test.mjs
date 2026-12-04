@@ -242,10 +242,20 @@ test('automatic browser history clearing preserves saved chats, files, pins and 
   assert.equal(state.messages.filter(message => message.deleted_at == null).length, 0); assert.equal(state.attachments.length, 0); assert.equal(state.pinnedMessages.length, 0);
 });
 
+test('new browser profiles opt into clearing without rewriting stored chat preferences on load', () => {
+  const fresh = ui.newBrowserState('Alice');
+  assert.equal(JSON.parse(fresh.ui.chat_prefs).clearOnLock, true);
+  for (const prefs of [{}, { chat_prefs: '{"ttlSecs":600}' }, { chat_prefs: '{"clearOnLock":false}' }]) {
+    const stored = { ...fresh, ui: prefs };
+    assert.deepEqual(ui.loadBrowserState(JSON.stringify(stored)).ui, prefs);
+  }
+});
+
 test('legacy transcripts survive first open and new conversations inherit clearing', () => {
   for (const raw of [undefined, '{}', JSON.stringify({ ttlSecs: 600, saveHistory: { 'contact:1': 'true' } })]) {
     const state = ui.newBrowserState('Alice');
-    if (raw !== undefined) state.ui.chat_prefs = raw;
+    if (raw === undefined) delete state.ui.chat_prefs;
+    else state.ui.chat_prefs = raw;
     state.messages = [{ id: 1, contact_id: 1, group_id: null, author: 'alice', origin: 1, sent_at: 100, body: 'existing' }];
     assert.equal(ui.clearHistory(state, { preserveSaved: true }), 0);
     const prefs = JSON.parse(state.ui.chat_prefs);

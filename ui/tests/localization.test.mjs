@@ -873,7 +873,7 @@ test('chat history distinguishes loading, a failed read and a confirmed empty co
 test('a custom lifetime belongs to its chat and supports whole minutes up to ninety days', async () => {
   const before = { get: Api.getChatPrefs, update: Api.updateChatPrefs };
   const saved = {};
-  Api.getChatPrefs = async () => ({ ttlSecs: null, ttlChosen: false, clearOnLock: true, chatTtlSecs: {...saved} });
+  Api.getChatPrefs = async () => ({ ttlSecs: null, ttlChosen: false, clearOnLock: false, chatTtlSecs: {...saved} });
   Api.updateChatPrefs = async patch => { Object.assign(saved, patch.chatTtlSecs); };
   const store = chatStore(), app = new App(store);
   document.body.append(app.el);
@@ -881,6 +881,8 @@ test('a custom lifetime belongs to its chat and supports whole minutes up to nin
     await tick();
     const input = () => app.el.querySelector('.ttl-duration');
     const units = () => app.el.querySelector('.ttl-units');
+    assert.equal(input(), null);
+    app.el.querySelector('.history-chip').click();
     assert.equal(input().value, '30');
     assert.equal(units().value, '86400');
     units().value = '60'; units().dispatchEvent(new win.Event('change'));
@@ -889,13 +891,83 @@ test('a custom lifetime belongs to its chat and supports whole minutes up to nin
     input().value = '129601'; input().dispatchEvent(new win.Event('change'));
     assert.equal(saved['contact:1'], 37 * 60);
     store.selectedChat.set({kind: 'group', id: 'team'}); await tick();
+    assert.equal(input(), null);
+    app.el.querySelector('.history-chip').click();
     assert.equal(input().value, '30');
     input().value = '90'; input().dispatchEvent(new win.Event('change'));
     assert.equal(saved['group:team'], 90 * 86400);
     input().value = '0'; input().dispatchEvent(new win.Event('change'));
     assert.equal(saved['group:team'], 0);
+    assert.equal(app.el.querySelector('.history-chip').textContent, t('chat.history_no_expiry'));
     store.selectedChat.set({kind: 'contact', id: 1}); await tick();
+    app.el.querySelector('.history-chip').click();
     assert.equal(input().value, '37');
+  } finally { app.destroy(); Api.getChatPrefs = before.get; Api.updateChatPrefs = before.update; }
+});
+
+test('send options precede Send and an empty rich draft takes up no space', async () => {
+  const style = document.createElement('style');
+  style.textContent = await readFile('src/styles.css', 'utf8');
+  document.head.append(style);
+  const app = new App(chatStore()); document.body.append(app.el);
+  try {
+    await tick();
+    const draft = app.el.querySelector('.rich-draft'), row = app.el.querySelector('.chat-input-row');
+    assert.equal(win.getComputedStyle(draft).display, 'none');
+    assert.equal(draft.textContent, '');
+    const field = row.querySelector('textarea');
+    field.focus();
+    await Api.setChatPrefs({ clearOnLock: true });
+    const prompt = app.el.querySelector('.history-prompt');
+    const css = win.getComputedStyle(prompt);
+    assert.notEqual(css.display, 'none');
+    assert.match(css.backgroundColor, /^(?:#922b35|rgb\(146, 43, 53\))$/i);
+    assert.equal(document.activeElement, field);
+    field.value = 'hello'; field.dispatchEvent(new win.Event('input'));
+    const options = row.querySelector('.icon-btn[aria-label="' + t('organizer.send_options') + '"]');
+    assert.equal(options.title, t('organizer.send_options'));
+    assert.ok(options.querySelector('svg'));
+    assert.equal(options.nextElementSibling, row.querySelector('.chat-send'));
+    options.click();
+    const menu = [...document.querySelectorAll('.ctx-menu-item')];
+    for (const key of ['rich.spoiler', 'rich.followed_threads', 'organizer.schedule', 'organizer.send_quiet']) {
+      assert.ok(menu.some(item => item.textContent === t(key)));
+    }
+    menu.find(item => item.textContent === t('rich.spoiler')).click();
+    assert.notEqual(win.getComputedStyle(draft).display, 'none');
+    draft.click();
+    assert.equal(win.getComputedStyle(draft).display, 'none');
+    assert.equal(draft.textContent, '');
+  } finally { app.destroy(); style.remove(); }
+});
+
+test('stopping and resuming history preserves the saved lifetime and uses thirty days while unsaved', async () => {
+  const before = { get: Api.getChatPrefs, update: Api.updateChatPrefs };
+  let prefs = { ttlSecs: 600, clearOnLock: false, chatTtlSecs: { 'contact:1': 3600 } };
+  Api.getChatPrefs = async () => prefs;
+  Api.updateChatPrefs = async patch => { prefs = { ...prefs, ...patch }; await Api.setChatPrefs(prefs); };
+  const store = chatStore(), sent = [];
+  store.sendMessage = async (_target, _body, _files, ttl) => { sent.push(ttl); };
+  const app = new App(store); document.body.append(app.el);
+  try {
+    await tick();
+    const send = async () => {
+      const input = app.el.querySelector('.chat-input textarea');
+      input.value = 'hello'; input.dispatchEvent(new win.Event('input'));
+      app.el.querySelector('.chat-send').click(); await tick();
+    };
+    const chip = app.el.querySelector('.history-chip');
+    await send();
+    chip.click();
+    app.el.querySelector('.history-options button').click(); await tick();
+    assert.equal(chip.textContent, t('chat.history_unsaved'));
+    assert.equal(app.el.querySelector('.ttl-duration'), null);
+    await send();
+    chip.click();
+    app.el.querySelector('.history-prompt button:last-child').click(); await tick();
+    await send();
+    assert.deepEqual(sent, [3600, 30 * 86400, 3600]);
+    assert.equal(prefs.chatTtlSecs['contact:1'], 3600);
   } finally { app.destroy(); Api.getChatPrefs = before.get; Api.updateChatPrefs = before.update; }
 });
 
@@ -926,7 +998,10 @@ test('history prompts persist explicit choices per direct chat and group in ever
       const key = `${target.kind}:${target.id}`;
       let prefs = { ttlSecs: null, ttlChosen: true, clearOnLock: true, saveHistory: { 'contact:2': true } };
       Api.getChatPrefs = async () => prefs;
-      Api.updateChatPrefs = async (patch) => { prefs = { ...prefs, ...patch, saveHistory: { ...prefs.saveHistory, ...patch.saveHistory } }; };
+      Api.updateChatPrefs = async (patch) => {
+        prefs = { ...prefs, ...patch, saveHistory: { ...prefs.saveHistory, ...patch.saveHistory } };
+        await Api.setChatPrefs(prefs);
+      };
       const store = chatStore(); store.selectedChat.set(target);
       const app = new App(store); document.body.append(app.el);
       try {
@@ -934,11 +1009,29 @@ test('history prompts persist explicit choices per direct chat and group in ever
         const prompt = app.el.querySelector('.history-prompt');
         assert.equal(prompt.classList.contains('hidden'), false);
         assert.ok(prompt.textContent.includes(t('chat.save_history_prompt')));
-        const button = [...prompt.querySelectorAll('button')].find(button => button.textContent === t(save ? 'chat.history_save' : 'chat.history_dont_save'));
-        button.click(); await tick();
+        assert.equal(prompt.getAttribute('role'), 'alertdialog');
+        assert.equal(prompt.querySelector('p').textContent, t('chat.history_description'));
+        const chip = app.el.querySelector('.history-chip');
+        assert.equal(chip.textContent, t('chat.history_unsaved'));
+        assert.ok(chip.querySelector('svg'));
+        assert.equal(app.el.querySelector('.ttl-duration'), null);
+        const buttons = [...prompt.querySelectorAll('button')];
+        assert.deepEqual(buttons.map(b => b.textContent), [t('chat.history_dont_save'), t('chat.history_save')]);
+        buttons[save ? 1 : 0].click(); await tick();
         assert.equal(prefs.saveHistory[key], save);
         assert.equal(prefs.saveHistory['contact:2'], true);
         assert.equal(prompt.classList.contains('hidden'), true);
+        if (save) {
+          if (lang === 'ru') assert.equal(chip.textContent, 'Хранится 30 дн');
+          else assert.ok(chip.textContent.includes('30'));
+          chip.click();
+          assert.equal(app.el.querySelector('.ttl-duration').value, '30');
+        } else {
+          chip.click();
+          assert.equal(prompt.classList.contains('hidden'), false);
+          buttons[0].click(); await tick();
+          assert.equal(prompt.classList.contains('hidden'), true);
+        }
         setLang(lang === 'en' ? 'ru' : 'en'); await tick();
         assert.equal(app.el.querySelector('.history-prompt').classList.contains('hidden'), true, 'both explicit answers survive a fresh chat render');
         store.selectedChat.set({ kind: 'contact', id: 3 }); await tick();
