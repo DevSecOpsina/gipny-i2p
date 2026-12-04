@@ -1,5 +1,6 @@
 import type { App } from '../../app/app';
 import type { GroupMember, Message } from '../../app/api';
+import { icon } from '../../app/icons';
 import { h } from '../../app/view';
 import { t } from '../localization/i18n';
 import { type Change, type RichMessage, interactions, REACTIONS, voteStamp } from './rich-message';
@@ -38,6 +39,40 @@ export function composeCard(app: App, kind: 'poll' | 'checklist', send: (card: R
   });
 }
 
+function reactionPill(emoji: string, people: string[], mine: boolean, toggle: (ev: Event) => Promise<void>, app: App): HTMLButtonElement {
+  let timer: number | undefined;
+  let opened = false;
+  const cancel = () => { window.clearTimeout(timer); timer = undefined; };
+  const showPeople = () => {
+    cancel();
+    if (opened || !button.isConnected) return;
+    opened = true;
+    app.openModal(close => h('div', { class: 'modal' },
+      h('div', { class: 'modal-header' }, h('h2', { class: 'modal-title' }, t('rich.reactions'))),
+      h('div', { class: 'modal-body' }, ...people.map(name => h('div', null, emoji, ' ', name))),
+      h('div', { class: 'modal-footer' }, h('button', { class: 'btn', onClick: close }, t('common.close')))));
+  };
+  let startX = 0, startY = 0;
+  const button = h('button', { class: 'reaction-pill', type: 'button', title: people.join(', '), 'aria-pressed': String(mine),
+    onClick: (ev: MouseEvent) => { if (!opened || ev.detail === 0) void toggle(ev); },
+    onKeyDown: () => { opened = false; },
+    onContextMenu: (ev: MouseEvent) => { ev.preventDefault(); ev.stopPropagation(); showPeople(); },
+    onPointerDown: (ev: PointerEvent) => {
+      cancel();
+      opened = false;
+      if (ev.pointerType !== 'touch') return;
+      ev.stopPropagation();
+      startX = ev.clientX; startY = ev.clientY;
+      timer = window.setTimeout(showPeople, 480);
+    },
+    onPointerMove: (ev: PointerEvent) => {
+      if (Math.abs(ev.clientX - startX) > 8 || Math.abs(ev.clientY - startY) > 8) cancel();
+    },
+    onPointerUp: cancel, onPointerLeave: cancel, onPointerCancel: cancel,
+  }, mine && icon('check', 12), emoji, ' ', String(people.length));
+  return button;
+}
+
 export function cardControls(m: Message, card: RichMessage | null, author: string, own: string, peer: string,
   display: (id: string) => string, apply: (change: Change, seq: number) => Promise<void>, app: App): HTMLElement {
   const state = interactions(card, m.changes ?? [], author, own, peer);
@@ -63,14 +98,16 @@ export function cardControls(m: Message, card: RichMessage | null, author: strin
     if (poll && !state.closed && m.outgoing) panel.append(h('button', { class: 'btn btn-sm btn-ghost', onClick:
       act({ kind: 'close', votes: [...state.votes].map(([actor, vote]) => voteStamp(actor, vote)) }) }, t('rich.close_poll')));
   }
+  if (!state.reactions.size) return panel;
+  const row = h('div', { class: 'reaction-row' });
   for (const emoji of REACTIONS) {
-    const people = [...(state.reactions.get(emoji) ?? [])].filter(([,op]) => op.enabled).map(([actor]) => display(actor));
+    const reactions = state.reactions.get(emoji);
+    if (!reactions) continue;
+    const people = [...reactions].filter(([, op]) => op.enabled).map(([actor]) => display(actor));
     if (!people.length) continue;
-    panel.append(h('button', { class: 'btn btn-sm btn-ghost', type: 'button', title: people.join(', '),
-      onClick: () => app.openModal(close => h('div', { class: 'modal' },
-        h('div', { class: 'modal-header' }, h('h2', { class: 'modal-title' }, t('rich.reactions'))),
-        h('div', { class: 'modal-body' }, ...people.map(name => h('div', null, emoji, ' ', name))),
-        h('div', { class: 'modal-footer' }, h('button', { class: 'btn', onClick: close }, t('common.close'))))) }, emoji, ' ', String(people.length)));
+    const mine = reactions.get(own)?.enabled === true;
+    row.append(reactionPill(emoji, people, mine, act({ kind: 'reaction', emoji, enabled: !mine }), app));
   }
+  if (row.childElementCount) panel.append(row);
   return panel;
 }

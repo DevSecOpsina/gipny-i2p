@@ -2060,7 +2060,8 @@ test('group poll, checklist, and followed thread controls work from the chat scr
       await tick();
     };
     await react();
-    control(message(21), /👍 1/).click();
+    // A tap on a pill toggles the viewer's own reaction; the people list opens on right-click.
+    control(message(21), /👍 1/).dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     assert.match(document.querySelector('.modal').textContent, new RegExp(t('chat.you')));
     app.closeModals();
     await react();

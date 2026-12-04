@@ -3088,3 +3088,49 @@ button { overflow-wrap: anywhere; }
 .organizer-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .organizer-reminders:empty { display: none; }
 .organizer-reminders { flex: none; max-height: 7rem; overflow-y: auto; }
+
+.msg-state.msg-meta {
+  display: inline-flex; align-items: center; min-width: 0; max-width: 100%; gap: 4px;
+  margin: 0; padding: 0; color: var(--fg-dim); overflow-wrap: anywhere; vertical-align: middle;
+}
+.msg-state[data-state="expired"] { color: var(--danger); }
+.msg-state[data-state="read"] { color: var(--accent); }
+.msg-state[data-state="read"] .ico { border-bottom: 1px solid currentColor; }
+
+.reaction-row { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; max-width: 100%; }
+.reaction-pill {
+  display: inline-flex; align-items: center; justify-content: center;
+  /* The margin keeps pills apart on WebViews without flex gap. */
+  margin: 1px; padding: 2px 8px; min-width: 0; max-width: 100%;
+  border: 1px solid var(--border); border-radius: 999px;
+  background: var(--bg-panel); color: var(--fg); cursor: pointer;
+  font: inherit; font-size: var(--fs-sm); font-variant-numeric: tabular-nums;
+  -webkit-touch-callout: none; user-select: none;
+}
+.reaction-pill[aria-pressed="true"] { background: var(--bg-active); }
+.reaction-pill .ico { margin-inline-end: 3px; }
+@media (pointer: coarse) {
+  .reaction-pill { min-width: 44px; min-height: 44px; }
+}
+.modal.image-viewer { width: 90vw; max-height: 95%; overscroll-behavior: contain; }
+.image-viewer .modal-header { gap: 8px; }
+.image-viewer .modal-title {
+  flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-transform: none;
+}
+.image-viewer .zoom-stage {
+  flex: 1 1 auto; min-height: 0; width: 100%; touch-action: none; overscroll-behavior: contain;
+  user-select: none; -webkit-user-select: none; cursor: default;
+}
+.image-viewer .zoom-stage.zoomed { cursor: grab; }
+.image-viewer .zoom-stage.grabbing { cursor: grabbing; }
+.image-viewer .zoom-img { transition: none; }
+.zoom-controls {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+  padding: 6px max(8px, var(--safe-right)) 6px max(8px, var(--safe-left));
+}
+.zoom-count { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+.zoom-hint { min-width: 0; overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .image-viewer .zoom-hint { display: none; }
+  .image-viewer button { min-width: 44px; min-height: 44px; }
+}

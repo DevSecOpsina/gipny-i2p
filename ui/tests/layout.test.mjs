@@ -151,7 +151,8 @@ async function run() {
       } else if (scene === 'chat') {
         assert.ok(await page.locator('.msg .rich-controls button:nth-of-type(6)').count(), `${label}: missing six reactions on one message`);
         await page.locator('.history-chip').click();
-        await page.waitForSelector('.history-options:not(.hidden), .history-prompt:not(.hidden)');
+        await page.waitForSelector('.history-options:not(.hidden), .history-prompt:not(.hidden)', { timeout: 8000 })
+          .catch(error => { throw new Error(`${label}: the history panel did not open`, { cause: error }); });
         await measureStep('history');
       }
       results.push({ label, ...result, errors: [...errors] });

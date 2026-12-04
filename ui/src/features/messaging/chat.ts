@@ -1,5 +1,6 @@
 import { cardBody, plainBody, readCard, previewText, isChangeLive, changeBody, interactions, messageAuthor, REACTIONS, type Change } from './rich-message';
 import { cardControls, chooseMember, composeCard } from './rich-controls';
+import { openImageViewer } from './image-viewer';
 import { openFollowedThreads, openThread } from './thread';
 import { ViewOnceChat } from './view-once';
 import { lifetimeControls, lifetimeLabel } from './chat-preferences';
@@ -37,6 +38,15 @@ interface PendingFile { name: string; path: string; size: number }
 /** How a row with no files known yet, or none at all, is drawn. */
 const NO_FILES = JSON.stringify({ attachments: [], progress: [] });
 
+// Profiles currently expose only local read state, including on newly queued messages.
+export function renderDeliveryState(m: Message, readReceipts = false): HTMLElement {
+  const state = m.delivery_expired_at != null ? 'expired' : m.delivered
+    ? (readReceipts && m.read ? 'read' : 'delivered') : m.sent ? 'sent' : 'queued';
+  const label = tr(state === 'expired' ? 'chat.delivery_expired' : `chat.${state}`);
+  const mark = state === 'queued' || state === 'expired' ? 'clock' : state === 'sent' ? 'check' : 'checks';
+  return h('span', { class: 'msg-state msg-meta', role: 'img', 'aria-label': label, 'data-state': state, title: label },
+    icon(mark, 16), state === 'expired' && label);
+}
 
 export class ChatView extends View {
   el: HTMLElement;
@@ -292,7 +302,10 @@ export class ChatView extends View {
         this.historyChip.focus();
       }
     }, onFocusout: (event: FocusEvent) => {
-      if (event.relatedTarget instanceof Node && !historyControls.contains(event.relatedTarget)) this.toggleLifetimeOptions(false);
+      // The on-screen keyboard hands focus back to the composer right after a tap on the chip;
+      // that must not close the panel it just opened.
+      if (event.relatedTarget instanceof Node && event.relatedTarget !== this.input
+        && !historyControls.contains(event.relatedTarget)) this.toggleLifetimeOptions(false);
     } }, this.historyChip, this.historyOptions);
 
     // Icon and label both; the stylesheet shows the label where the chat pane
@@ -892,7 +905,7 @@ export class ChatView extends View {
     const consoleFrame = m.console ? JSON.stringify(m.console) : '';
     const peerEvents = m.peer_events?.length ? JSON.stringify(m.peer_events) : '';
     const deletion = m.deleted_at != null ? JSON.stringify((this.deletionGroups.get(m.id) ?? [m]).map(row => [row.id, row.deletion_notice])) : '';
-    return `${JSON.stringify(m.changes?.filter(isChangeLive) ?? [])}|${this.revealed.has(m.id)}|${m.body}|${m.sent ? 1 : 0}${m.delivered ? 1 : 0}|${m.delivery_expired_at}|${pinned}|${btns}|${consoleFrame}|${m.dm_seq}|${m.deleted_at}|${deletion}|${this.editingId === m.id ? 'e' : ''}|${peerEvents}`;
+    return `${JSON.stringify(m.changes?.filter(isChangeLive) ?? [])}|${this.revealed.has(m.id)}|${m.body}|${m.sent ? 1 : 0}${m.delivered ? 1 : 0}${m.read ? 1 : 0}|${m.delivery_expired_at}|${pinned}|${btns}|${consoleFrame}|${m.dm_seq}|${m.deleted_at}|${deletion}|${this.editingId === m.id ? 'e' : ''}|${peerEvents}`;
   }
 
   private renderLog(): void {
@@ -1116,17 +1129,14 @@ export class ChatView extends View {
 
   private renderMessage(m: Message): HTMLElement {
     if (m.deleted_at != null && m.delivery_expired_at != null) {
-      return h('div', { class: 'msg out delivery-expired', 'data-mid': m.id }, tr('chat.delivery_expired'), ' · ', fmtTime(m.sent_at));
+      return h('div', { class: 'msg out delivery-expired', 'data-mid': m.id },
+        h('span', null, renderDeliveryState(m), ' · ', fmtTime(m.sent_at)));
     }
     if (m.deleted_at != null) {
       return this.renderDeletionNotice(this.deletionGroups.get(m.id) ?? [m]);
     }
     if (m.console) return this.renderConsoleMessage(m);
     if (this.editingId === m.id) return this.renderEditing(m);
-    const meta = m.outgoing
-      ? (m.delivery_expired_at != null ? tr('chat.delivery_expired') : m.delivered ? '✓✓' : (m.sent ? '✓' : '🕓'))
-      : '';
-    const metaTitle = m.delivery_expired_at != null ? tr('chat.delivery_expired') : m.delivered ? tr('chat.delivered') : m.sent ? tr('chat.sent') : tr('chat.queued');
     const card = readCard(m.body);
     const concealed = card?.kind === 'spoiler' && !this.revealed.has(m.id);
     const own = this.store.identity.get()?.card.sign_pk ?? '';
@@ -1162,9 +1172,9 @@ export class ChatView extends View {
             card && 'text' in card ? card.text : card ? '' : m.body,
           h('span', { class: 'msg-foot' },
             m.dm_seq != null && h('span', { class: 'msg-number', title: tr('chat.local_message_number') }, `#${m.dm_seq} `),
-            pinned && h('span', { class: 'msg-pin-indicator', title: tr('chat.pinned') }, '📌'),
+            pinned && h('span', { class: 'msg-pin-indicator', role: 'img', 'aria-label': tr('chat.pinned'), title: tr('chat.pinned') }, icon('pin', 14)),
             h('span', { class: 'msg-ts' }, fmtTime(m.sent_at)),
-            meta && h('span', { class: 'msg-meta' + (m.delivery_expired_at != null ? ' delivery-expired' : m.delivered ? ' delivered' : ''), title: metaTitle }, meta),
+            m.outgoing && renderDeliveryState(m),
           ),
         ),
       ),
@@ -1546,7 +1556,7 @@ export class ChatView extends View {
     if (!attachments.length) return;
     const bar = h('div', { class: 'msg-attachments' });
     for (const attachment of attachments) {
-      const image = isImageName(attachment.name) && (isTauri || attachment.size <= 32 * 1024 * 1024);
+      const image = this.canPreviewImage(attachment);
       if (isVoiceFile(attachment.name, attachment.size)) {
         bar.appendChild(h('button', { type: 'button', class: 'attachment file-card voice-bubble',
           onClick: () => this.playVoiceClip(attachment.id, msgId) },
@@ -1556,7 +1566,7 @@ export class ChatView extends View {
       }
       bar.appendChild(h('button', {
         type: 'button', class: 'attachment file-card' + (image ? ' image-stub' : ''),
-        onClick: () => image ? this.openImageLazy(attachment.id, attachment.name, msgId) : this.downloadAttachment(attachment.id, attachment.name),
+        onClick: (e: MouseEvent) => image ? this.openImageLazy(attachment.id, attachment.name, msgId, e.currentTarget as HTMLElement) : this.downloadAttachment(attachment.id, attachment.name),
       }, icon('attach', 20), h('span', { class: 'file-card-copy' }, h('span', { class: 'file-card-name' }, attachment.name), h('span', { class: 'file-size' }, humanSize(attachment.size)))));
     }
     container.appendChild(bar);
@@ -1586,97 +1596,49 @@ export class ChatView extends View {
     this.imageClosers.set(id, dismiss);
   }
 
-  private async openImageLazy(attId: number, name: string, messageId: number): Promise<void> {
-    if (!this.canShowFiles(messageId)) return;
-    let url = this.imageDataCache.get(attId);
-    if (!url) {
-      try {
-        const b64 = await Api.loadAttachment(attId);
-        if (!this.canShowFiles(messageId)) return;
-        const bytes = Uint8Array.from(atob(b64), (character) => character.charCodeAt(0));
-        const blob = new Blob([bytes], { type: mimeFromName(name) });
-        bytes.fill(0);
-        url = URL.createObjectURL(blob);
-        this.ownedBlobUrls.add(url);
-        this.imageDataCache.set(attId, url);
-        this.imageMessages.set(attId, messageId);
-      } catch (e) {
-        if (!this.disposed) this.store.showToast(tr('chat.load_failed_2') + errorText(e), true);
-        return;
-      }
-    }
-    this.openImage(url, name, attId);
+  private canPreviewImage(file: { name: string; size: number }): boolean {
+    return isImageName(file.name) && (isTauri || file.size <= 32 * 1024 * 1024);
   }
 
-  private openImage(src: string, name: string, attachmentId: number): void {
-    this.imageClosers.get(attachmentId)?.();
-    let cleanup = (): void => {};
-    const dismiss = this.app.openModal((close) => {
-      const stage = h('div', { class: 'zoom-stage' });
-      const img = h('img', { src, class: 'zoom-img' }) as HTMLImageElement;
-      stage.appendChild(img);
-      let scale = 1, tx = 0, ty = 0;
-      const apply = (): void => { img.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`; };
-      stage.addEventListener('wheel', (e) => {
-        e.preventDefault();
-        const delta = e.deltaY > 0 ? 0.85 : 1.18;
-        const newScale = Math.max(0.3, Math.min(10, scale * delta));
-        const rect = stage.getBoundingClientRect();
-        const cx = e.clientX - rect.left - rect.width / 2;
-        const cy = e.clientY - rect.top - rect.height / 2;
-        tx -= (cx - tx) * (newScale / scale - 1);
-        ty -= (cy - ty) * (newScale / scale - 1);
-        scale = newScale;
-        apply();
-      }, { passive: false });
-      let dragging = false;
-      let lastX = 0, lastY = 0;
-      const onMove = (e: MouseEvent): void => {
-        if (!dragging) return;
-        tx += e.clientX - lastX;
-        ty += e.clientY - lastY;
-        lastX = e.clientX; lastY = e.clientY;
-        apply();
-      };
-      const onUp = (): void => {
-        dragging = false;
-        stage.classList.remove('grabbing');
-      };
-      stage.addEventListener('mousedown', (e) => {
-        dragging = true;
-        lastX = e.clientX; lastY = e.clientY;
-        stage.classList.add('grabbing');
-        e.preventDefault();
-      });
-      document.addEventListener('mousemove', onMove);
-      document.addEventListener('mouseup', onUp);
-      cleanup = (): void => {
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup', onUp);
-        img.removeAttribute('src');
-        this.imageClosers.delete(attachmentId);
-      };
-      const resetBtn = h('button', {
-        class: 'btn btn-ghost',
-        style: { marginLeft: '12px' },
-        onClick: () => { scale = 1; tx = 0; ty = 0; apply(); },
-      }, tr('chat.reset'));
-      return h('div', {
-        class: 'modal',
-        style: { width: 'auto', maxWidth: '95vw', maxHeight: '95vh', padding: '0' },
-      },
-        h('div', { class: 'modal-header' },
-          h('div', { class: 'modal-title' }, name),
-          h('div', { class: 'hint', style: { marginLeft: '12px', fontSize: '11px' } },
-            tr('chat.wheel_zoom_drag_pan')),
-          resetBtn,
-          h('div', { class: 'grow' }),
-          h('button', { class: 'icon-btn', onClick: close }, 'x'),
-        ),
-        stage,
-      );
-    }, () => cleanup());
-    this.imageClosers.set(attachmentId, dismiss);
+  private openImageLazy(id: number, name: string, messageId: number, thumbnail?: HTMLElement): void {
+    if (!this.canShowFiles(messageId)) return;
+    const images = this.renderedIds.flatMap(mid => this.canShowFiles(mid)
+      ? (this.attachmentCache.get(mid) ?? []).filter(file => this.canPreviewImage(file))
+        .map(file => ({ id: file.id, name: file.name, messageId: mid }))
+      : []);
+    const index = images.findIndex(file => file.id === id);
+    const selected = { id, name, messageId };
+    // Touch activation does not focus buttons in every WebView. The modal restores this focus.
+    thumbnail?.focus({ preventScroll: true });
+    openImageViewer(this.app, index < 0 ? [selected] : images, Math.max(0, index),
+      (file, signal, close) => this.loadViewerImage(file, signal, close),
+      file => { if (this.canShowFiles(file.messageId)) void this.downloadAttachment(file.id, file.name); });
+  }
+
+  private async loadViewerImage(file: { id: number; name: string; messageId: number }, signal: AbortSignal,
+    close: () => void): Promise<string | undefined> {
+    const { id, name, messageId } = file;
+    if (!this.canShowFiles(messageId)) return;
+    this.imageClosers.get(id)?.();
+    this.imageMessages.set(id, messageId);
+    this.imageClosers.set(id, close);
+    signal.addEventListener('abort', () => {
+      this.imageClosers.delete(id);
+      this.releaseImage(id);
+    }, { once: true });
+    try {
+      const b64 = await Api.loadAttachment(id);
+      if (signal.aborted || !this.canShowFiles(messageId)) return;
+      const bytes = Uint8Array.from(atob(b64), character => character.charCodeAt(0));
+      const blob = new Blob([bytes], { type: mimeFromName(name) });
+      bytes.fill(0);
+      const url = URL.createObjectURL(blob);
+      this.ownedBlobUrls.add(url);
+      this.imageDataCache.set(id, url);
+      return url;
+    } catch (error) {
+      if (!signal.aborted && !this.disposed) this.store.showToast(tr('chat.load_failed_2') + errorText(error), true);
+    }
   }
 
   private async downloadAttachment(id: number, name: string): Promise<void> {
