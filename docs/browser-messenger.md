@@ -39,6 +39,21 @@ Cromite153.0.8010.37 отдельно проверен на Linux: при шта
 отключён: клиент не запускается. В приватном режиме нет постоянного приватного
 хранилища (OPFS): профиль создать нельзя, откройте обычное окно.
 
+#### WASM-многопоточность
+
+Для параллельной проверки подписей RouterInfo через `wasm-bindgen-rayon` нужен Rust nightly:
+стандартную библиотеку собирают заново с `-Z build-std=panic_abort,std` и включённой
+целевой возможностью `+atomics`.
+
+При запуске `init_threads` запрашивает пул только при наличии `SharedArrayBuffer`.
+Для него нужен защищённый контекст с межсайтовой изоляцией (cross-origin isolation).
+Установленное Isolated Web App (IWA) уже изолировано. При самостоятельном размещении
+используйте HTTPS и отдавайте HTTP-заголовки
+`Cross-Origin-Opener-Policy: same-origin` и `Cross-Origin-Embedder-Policy: require-corp`.
+Обычный GitHub Pages эти заголовки не отдаёт: без `SharedArrayBuffer` роутер
+не запускает пул и продолжает проверку в одном потоке без предупреждения.
+Даже в изолированном контексте проверка остаётся однопоточной, пока пул не готов.
+
 <a id="hosting-status"></a>
 ### Состояние размещения
 
@@ -328,6 +343,20 @@ Current Chrome or Firefox, or Safari/iOS 16.4. The client checks
 compatibility at load time and states the reason when it refuses. Lockdown Mode
 disables WebAssembly: the client does not start. Private browsing has no persistent
 private storage (OPFS): no profile can be created; use a normal window.
+
+#### WASM multithreading
+
+Parallel RouterInfo signature verification uses `wasm-bindgen-rayon`. The threaded
+build requires nightly Rust: rebuild the standard library with `-Z build-std=panic_abort,std`
+and the `+atomics` target feature enabled.
+
+At startup, `init_threads` requests a pool only if `SharedArrayBuffer` is available.
+This requires a secure, cross-origin-isolated context. An installed Isolated Web App
+(IWA) already provides one. For self-hosting, use HTTPS and send the HTTP response headers
+`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`.
+Standard GitHub Pages hosting omits these headers: without `SharedArrayBuffer`, the
+router skips the pool and continues verifying signatures serially without a warning.
+Even in an isolated context, verification stays serial until the pool is ready.
 
 ### Hosting status
 

@@ -14,7 +14,16 @@ Object.assign(globalThis, {
   gipnyRawSocket: (endpoint: string) => new WorkerRawSocket(endpoint),
 });
 const backend = new BrowserBackend((event, payload) => scope.postMessage({ event, payload }));
-const ready = initializeWorkerWasm(init);
+const ready = initializeWorkerWasm(async () => {
+  await init();
+  // Best-effort: start the WASM thread pool under cross-origin isolation
+  // (SharedArrayBuffer). Where the pool cannot start, the router stays
+  // single-threaded and keeps working.
+  try {
+    const module = await import('../../../browser-router/pkg/gipny_browser_router.js');
+    if (typeof module.init_threads === 'function') module.init_threads();
+  } catch { /* pool unavailable */ }
+});
 scope.onmessage = (event: MessageEvent): void => {
   const request = event.data as { id?: unknown; command?: unknown; args?: unknown };
   if (!Number.isSafeInteger(request.id) || typeof request.command !== 'string' || request.command.length > 100 || (request.args !== undefined && (!request.args || typeof request.args !== 'object' || Array.isArray(request.args)))) return;

@@ -121,6 +121,11 @@ impl Future for BrowserTimer {
 
 impl Runtime for BrowserRuntime {
     const TCP_LISTENER_SUPPORTED: bool = false;
+    #[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+    fn crypto_pool_ready() -> bool {
+        THREAD_POOL.with(|state| state.get() == PoolState::Ready)
+    }
+
     fn memory_stream_pair() -> Option<(Self::TcpStream, Self::TcpStream)> {
         Some(BrowserTcpStream::memory_pair())
     }
@@ -224,4 +229,58 @@ pub fn runtime_probe() -> bool {
             .and_then(BrowserRuntime::gzip_decompress)
             .as_deref()
             == Some(random.as_slice())
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PoolState {
+    Idle,
+    Starting,
+    Ready,
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+thread_local! {
+    static THREAD_POOL: std::cell::Cell<PoolState> = const { std::cell::Cell::new(PoolState::Idle) };
+}
+
+/// Request a pool on the router worker. Verification stays serial until all workers are ready.
+#[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+#[wasm_bindgen]
+pub fn init_threads() -> bool {
+    let global = js_sys::global();
+    if !js_sys::Reflect::get(&global, &"SharedArrayBuffer".into())
+        .is_ok_and(|value| value.is_function())
+    {
+        return false;
+    }
+    if THREAD_POOL.with(|state| state.get() != PoolState::Idle) {
+        return true;
+    }
+    let threads = js_sys::Reflect::get(&global, &"navigator".into())
+        .and_then(|navigator| js_sys::Reflect::get(&navigator, &"hardwareConcurrency".into()))
+        .ok()
+        .and_then(|value| value.as_f64())
+        .map(|n| n.clamp(2.0, 64.0) as usize)
+        .unwrap_or(4);
+
+    THREAD_POOL.with(|state| state.set(PoolState::Starting));
+    let started = wasm_bindgen_rayon::init_thread_pool(threads);
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = wasm_bindgen_futures::JsFuture::from(started).await;
+        THREAD_POOL.with(|state| {
+            state.set(if result.is_ok() {
+                PoolState::Ready
+            } else {
+                PoolState::Idle
+            })
+        });
+    });
+    true
+}
+
+#[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+#[wasm_bindgen]
+pub fn init_threads() -> bool {
+    false
 }

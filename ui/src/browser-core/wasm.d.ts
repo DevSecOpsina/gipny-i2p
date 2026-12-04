@@ -9,6 +9,8 @@ declare module '*gipny_browser_router.js' {
   }
   export function application_tunnel_hops(): Uint8Array;
   export function public_network_metrics(): string;
+  /** Starts the wasm-bindgen-rayon pool; returns false under isolation without SharedArrayBuffer. */
+  export function init_threads(): boolean;
   export default function init(): Promise<unknown>;
   export class ViewOnceOffer {
     bytes(): Uint8Array;

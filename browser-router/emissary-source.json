@@ -1,5 +1,5 @@
 {
   "repository": "https://github.com/eepnet/emissary",
   "revision": "620fb9debb0cbfd41de664ca5297c1deab8bd40b",
-  "patch": "patches/client-only-ntcp2.patch"
+  "patches": ["patches/client-only-ntcp2.patch", "patches/rayon-crypto.patch"]
 }

@@ -1,0 +1,145 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 52715f6..c357dab 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1058,6 +1058,16 @@ dependencies = [
+  "crossbeam-utils",
+ ]
+ 
++[[package]]
++name = "crossbeam-deque"
++version = "0.8.8"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
++dependencies = [
++ "crossbeam-epoch",
++ "crossbeam-utils",
++]
++
+ [[package]]
+ name = "crossbeam-epoch"
+ version = "0.9.18"
+@@ -1986,6 +1996,7 @@ dependencies = [
+  "p256",
+  "parking_lot",
+  "rand 0.10.0",
++ "rayon",
+  "sha1",
+  "sha2 0.10.9",
+  "siphasher 1.0.1",
+@@ -5127,6 +5138,26 @@ version = "0.6.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
+ 
++[[package]]
++name = "rayon"
++version = "1.12.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
++dependencies = [
++ "either",
++ "rayon-core",
++]
++
++[[package]]
++name = "rayon-core"
++version = "1.13.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
++dependencies = [
++ "crossbeam-deque",
++ "crossbeam-utils",
++]
++
+ [[package]]
+ name = "redox_syscall"
+ version = "0.5.3"
+diff --git a/emissary-core/Cargo.toml b/emissary-core/Cargo.toml
+index 2ccc0a9..0c404b4 100644
+--- a/emissary-core/Cargo.toml
++++ b/emissary-core/Cargo.toml
+@@ -30,6 +30,7 @@ ml-kem = { version = "0.3.0-rc.0" }
+ num-bigint = { version = "0.4.6", default-features = false }
+ num-traits = { version = "0.2.19", default-features = false }
+ p256 = { version = "0.13.2", default-features = false, features = ["alloc", "ecdsa", "ecdsa-core"] }
++rayon = { version = "1", optional = true }
+ sha1 = { version = "0.10.6", default-features = false }
+ siphasher = { version = "1.0.1", default-features = false }
+ spin = { version = "0.10.0", default-features = false, features = ["rwlock"], optional = true }
+@@ -64,5 +65,6 @@ yosemite = { workspace = true }
+ default = ["std", "events"]
+ events = []
+ fuzz = []
++parallel-crypto = ["std", "dep:rayon"]
+ no_std = ["dep:spin"]
+ std = ["dep:parking_lot"]
+diff --git a/emissary-core/src/profile.rs b/emissary-core/src/profile.rs
+index 7768f75..2ea4ec8 100644
+--- a/emissary-core/src/profile.rs
++++ b/emissary-core/src/profile.rs
+@@ -348,6 +348,27 @@ pub struct ProfileStorage<R: Runtime> {
+ }
+ 
+ impl<R: Runtime> ProfileStorage<R> {
++    fn parse_router_infos(
++        routers: &[Vec<u8>],
++    ) -> (HashMap<RouterId, RouterInfo>, HashMap<RouterId, Vec<u8>>) {
++        let verify = |raw: &Vec<u8>| {
++            let parsed = RouterInfo::parse::<R>(raw).ok()?;
++            let id = parsed.identity.id();
++            Some(((id.clone(), parsed), (id, raw.clone())))
++        };
++
++        #[cfg(feature = "parallel-crypto")]
++        if routers.len() > 1 && R::crypto_pool_ready() {
++            use rayon::prelude::*;
++
++            // Collect in input order so the last valid duplicate still wins in both maps.
++            let verified: Vec<_> = routers.par_iter().map(verify).collect();
++            return verified.into_iter().flatten().unzip();
++        }
++
++        routers.iter().filter_map(verify).unzip()
++    }
++
+     /// Create new [`ProfileStorage`].
+     pub fn new(
+         routers: &[Vec<u8>],
+@@ -361,19 +382,7 @@ impl<R: Runtime> ProfileStorage<R> {
+             "initializing profile storage",
+         );
+ 
+-        // TODO: not good
+-        let (mut routers, mut raw_router_infos): (HashMap<_, _>, HashMap<_, _>) = routers
+-            .iter()
+-            .filter_map(|router| {
+-                RouterInfo::parse::<R>(router)
+-                    .map(|parsed| {
+-                        let router_id = parsed.identity.id();
+-
+-                        ((router_id.clone(), parsed), (router_id, router.clone()))
+-                    })
+-                    .ok()
+-            })
+-            .unzip();
++        let (mut routers, mut raw_router_infos) = Self::parse_router_infos(routers);
+ 
+         let mut profiles = profiles
+             .iter()
+diff --git a/emissary-core/src/runtime/mod.rs b/emissary-core/src/runtime/mod.rs
+index 6e5fa24..7928c02 100644
+--- a/emissary-core/src/runtime/mod.rs
++++ b/emissary-core/src/runtime/mod.rs
+@@ -188,6 +188,12 @@ pub trait Runtime: Clone + Unpin + Send + 'static {
+     type Instant: Instant;
+     type Timer: Future<Output = ()> + Send + Unpin;
+ 
++    /// Whether this runtime has finished starting the global Rayon pool.
++    #[cfg(feature = "parallel-crypto")]
++    fn crypto_pool_ready() -> bool {
++        false
++    }
++
+     /// Spawn `future` in the background.
+     fn spawn<F>(future: F)
+     where

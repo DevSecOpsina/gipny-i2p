@@ -1,0 +1,19 @@
+# WASM threads (wasm-bindgen-rayon). Target-feature flags MUST live here (not in
+# an env RUSTFLAGS) so they reach every crate including wasm-bindgen-rayon's
+# compile_error! guard and the rebuilt std. lld GCs the TLS/heap synthetic
+# symbols, so wasm-bindgen's threading transform needs them exported explicitly.
+[target.wasm32-unknown-unknown]
+rustflags = [
+  "-C", "target-feature=+atomics,+bulk-memory,+mutable-globals",
+  "-C", "link-arg=--shared-memory",
+  "-C", "link-arg=--import-memory",
+  "-C", "link-arg=--max-memory=1073741824",
+  "-C", "link-arg=--export=__wasm_init_tls",
+  "-C", "link-arg=--export=__tls_size",
+  "-C", "link-arg=--export=__tls_align",
+  "-C", "link-arg=--export=__tls_base",
+  "-C", "link-arg=--export=__heap_base",
+]
+
+[unstable]
+build-std = ["std", "panic_abort"]
