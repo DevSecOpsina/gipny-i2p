@@ -1,6 +1,6 @@
 # gipny.i2p
 
-[Русский — основной](README.md) · [Website](https://gluckdev.github.io/gipny-i2p/?lang=en) · [Web messenger](https://gluckdev.github.io/gipny-i2p/app/browser.html) · [Documentation](docs/README.md)
+[Русский — основной](README.md) · [Website](https://devsecopsina.github.io/gipny-i2p/?lang=en) · [Web messenger](https://devsecopsina.github.io/gipny-i2p/app/browser.html) · [Documentation](docs/README.md)
 
 An open-source messenger with a local identity, end-to-end encryption and
 I2P delivery, without registering a phone number or email. This is an I2P fork

@@ -13,7 +13,7 @@ await build({ configFile: false, logLevel: 'silent', build: {
   outDir: dir, emptyOutDir: false, rolldownOptions: { output: { banner: 'const Event = window.Event;' } },
   lib: { entry: { entry: 'tests/browser-entry.ts', handoff: 'src/features/native-handoff.ts' }, formats: ['es'], fileName: (_, name) => `${name}.mjs` },
 } });
-const win = new Window({ url: 'https://gluckdev.github.io/gipny-i2p/app/' });
+const win = new Window({ url: 'https://devsecopsina.github.io/gipny-i2p/app/' });
 for (const key of ['window', 'document', 'localStorage', 'navigator', 'Node', 'HTMLElement', 'HTMLInputElement', 'File', 'MessageEvent', 'CloseEvent']) {
   Object.defineProperty(globalThis, key, { value: key === 'window' ? win : win[key], configurable: true });
 }

@@ -145,7 +145,7 @@ Honor/Cromite 153.0.8010.37 сообщает WebAssembly disabled; realme/Chrome
 Не заменять это серверным Core. Старые localhost endpoints нельзя переносить
 в публичную конфигурацию мобильных пользователей.
 
-Проверенный Pages URL: https://gluckdev.github.io/gipny-i2p/app/browser.html.
+Проверенный Pages URL: https://devsecopsina.github.io/gipny-i2p/app/browser.html.
 Во всех 8 успешных WASM Pages builds 7–8 ноября не было публичной network
 configuration; текущий browser-config.json отвечает 404. Точный URL владельца
 ещё запрошен, поэтому нельзя утверждать, что найденная конфигурация объясняет

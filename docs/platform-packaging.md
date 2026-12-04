@@ -21,7 +21,7 @@
 
 На обычном iPhone одного скачивания unsigned IPA недостаточно. Бесплатная Personal Team в Xcode позволяет владельцу установить приложение на своё устройство. Provisioning profile истекает через 7 дней, после чего требуется повторная установка с обновлённым профилем. Обычная программа распространения Apple стоит 99 USD в год; для отдельных категорий организаций Apple может одобрить освобождение от взноса. Для релиза Gipny на GitHub вступать в программу не требуется. [Установка на личное устройство](https://developer.apple.com/help/account/basics/about-your-developer-account/) · [Условия Apple](https://developer.apple.com/help/account/membership/fee-waivers/).
 
-Для пользователей iPhone доступен также [веб-клиент](https://gluckdev.github.io/gipny-i2p/app/browser.html). На 18 ноября его публичная конфигурация моста отсутствовала; для переписки через I2P требуется рабочее подключение. [Состояние браузерного развёртывания](browser-network-deployment.md).
+Для пользователей iPhone доступен также [веб-клиент](https://devsecopsina.github.io/gipny-i2p/app/browser.html). На 18 ноября его публичная конфигурация моста отсутствовала; для переписки через I2P требуется рабочее подключение. [Состояние браузерного развёртывания](browser-network-deployment.md).
 
 ## English
 

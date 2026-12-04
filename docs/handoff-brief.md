@@ -11,7 +11,7 @@ unchanged). Версия / Version: `0.5.0-rc3` (ревью и исправле�
 
 - **Сообщение:** владелец с iPhone (Safari): «WASM-клиент не запускается».
 - **Диагноз:** воспроизведено без Safari — headless Chrome на собранном клиенте.
-  У https://gluckdev.github.io/gipny-i2p/app/browser.html нет `browser-config.json`
+  У https://devsecopsina.github.io/gipny-i2p/app/browser.html нет `browser-config.json`
   (HTTP 404): `pages.yml` пишет его из repository variable `GIPNY_BROWSER_CONFIG_JSON`
   через `scripts/prepare-browser-config.py`, переменной нет (`gh variable list`),
   публичный мост, TURN, снапшот и домен не развёрнуты. Поэтому WASM-роутер не
@@ -155,7 +155,7 @@ Honor: запрос и сообщение за 32 с, ответ за 2 с). Д�
 
 The owner reported from an iPhone (Safari) that the WASM client does not start.
 Reproduced without Safari in headless Chrome against the built client: the hosted
-page https://gluckdev.github.io/gipny-i2p/app/browser.html has no `browser-config.json`
+page https://devsecopsina.github.io/gipny-i2p/app/browser.html has no `browser-config.json`
 (HTTP 404). `pages.yml` writes it from the repository variable `GIPNY_BROWSER_CONFIG_JSON`
 through `scripts/prepare-browser-config.py`; the variable does not exist (`gh variable
 list`), and no public bridge, TURN, snapshot or domain is deployed. So the WASM router

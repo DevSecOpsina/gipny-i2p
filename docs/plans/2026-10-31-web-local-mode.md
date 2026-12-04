@@ -26,7 +26,7 @@ Core с desktop, но не обеспечивал полную совмести�
 ссылка в stderr и открытие системного браузера (`--no-open` отключает).
 `GIPNY_SERVER_HOPS` удаляется; каталог совпадает с resolver desktop.
 `--pages [URL]` меняет только страницу запуска, по умолчанию
-`https://gluckdev.github.io/gipny-i2p/app/`. Порт/токен передаются fragment,
+`https://devsecopsina.github.io/gipny-i2p/app/`. Порт/токен передаются fragment,
 удаляются history API и сохраняются в sessionStorage вкладки только после
 успешного `web_info`. Первоначальный отказ виден в форме; неудачный submit
 отключает фоновые retry и сохраняет введённые поля. Браузер

@@ -479,7 +479,7 @@ QR новым путём (воркер) на Honor не замерен: кабе
 
 Диагноз (воспроизведено БЕЗ Safari, headless Chrome 157 по CDP на собранном
 `ui/browser-dist` и на скачанном бандле с Pages): у публичного клиента
-`gluckdev.github.io/gipny-i2p/app/` нет `browser-config.json` (404) — repo
+`devsecopsina.github.io/gipny-i2p/app/` нет `browser-config.json` (404) — repo
 variable `GIPNY_BROWSER_CONFIG_JSON` не существует, публичный мост/TURN/снапшот
 не развёрнуты. Воркер стартует «without network config», `startNetwork` падает
 с «Network service is not configured…», экран загрузки стоит на 11 % с

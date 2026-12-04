@@ -18,7 +18,7 @@ HTTP 404. Доставка сообщений через этот адрес т�
 
 ## Состояние Pages при проверке 16 ноября
 
-- `https://gluckdev.github.io/gipny-i2p/app/browser.html` возвращает HTTP 200,
+- `https://devsecopsina.github.io/gipny-i2p/app/browser.html` возвращает HTTP 200,
   соседний `browser-config.json` — HTTP 404.
 - Последний успешный [Pages run 42515393363](https://github.com/gluckdev/gipny-i2p/actions/runs/42515393363)
   построен из `e124b2fa50f9ae37bbada8173e7e2361984b5b25`. В
@@ -142,7 +142,7 @@ pin инструменты `collect-netdb` и `prepare-netdb` готовят т�
 /opt/gipny/gipny-forwarder \
   --listen 127.0.0.1:18767 \
   --host network.example.invalid \
-  --origin https://gluckdev.github.io \
+  --origin https://devsecopsina.github.io \
   --capability-file /etc/gipny/forwarder-capability \
   --candidates /srv/gipny/candidates.tsv \
   --max-connections 32 --session-seconds 600 --idle-seconds 120 \
@@ -204,7 +204,7 @@ server {
         root /srv/gipny/public;
         try_files $uri =404;
         autoindex off;
-        add_header Access-Control-Allow-Origin https://gluckdev.github.io always;
+        add_header Access-Control-Allow-Origin https://devsecopsina.github.io always;
         add_header X-Content-Type-Options nosniff always;
         default_type application/gzip;
     }

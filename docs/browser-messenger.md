@@ -86,7 +86,7 @@ Cromite153.0.8010.37 отдельно проверен на Linux: при шта
 4. Снапшот netDb, его SHA-256 и allowlist из `collect-netdb` / `prepare-netdb` в Actions.
 5. Capability-токен моста.
 6. Repository variable `GIPNY_BROWSER_CONFIG_JSON` по [схеме](#hosting-preparation) и повторный деплой Pages.
-7. Проверка: `curl -I https://gluckdev.github.io/gipny-i2p/app/browser-config.json` возвращает 200, экран загрузки проходит шаг релея.
+7. Проверка: `curl -I https://devsecopsina.github.io/gipny-i2p/app/browser-config.json` возвращает 200, экран загрузки проходит шаг релея.
 
 ### Самостоятельное приложение и роль хостинга
 
@@ -386,7 +386,7 @@ Deployments using a forwarder require the following steps.
 4. A netDb snapshot, its SHA-256 and the allowlist from `collect-netdb` / `prepare-netdb` in Actions.
 5. The bridge capability token.
 6. The repository variable `GIPNY_BROWSER_CONFIG_JSON` per the [schema](#hosting-preparation), then a Pages redeploy.
-7. Verification: `curl -I https://gluckdev.github.io/gipny-i2p/app/browser-config.json` returns 200 and the boot screen passes the relay step.
+7. Verification: `curl -I https://devsecopsina.github.io/gipny-i2p/app/browser-config.json` returns 200 and the boot screen passes the relay step.
 
 ### A standalone application and the hosting boundary
 
@@ -558,7 +558,7 @@ SMS — для отправки на мобильный номер в между
 
 - **Cromite и Bromite** (в том числе на Honor): откройте сведения о сайте
   (замок в адресной строке) → **Разрешения** → **JavaScript JIT** →
-  **«Разрешить JIT и WebAssembly»**. Либо добавьте `gluckdev.github.io` в
+  **«Разрешить JIT и WebAssembly»**. Либо добавьте `devsecopsina.github.io` в
   **Настройки → Настройки сайтов → JavaScript JIT**. В Cromite 153 значение
   `JAVASCRIPT_JIT` по умолчанию — `BLOCK`, и WebAssembly выключен вместе с
   ним. Если переключатель не действует, включите `chrome://flags/#site-per-process`

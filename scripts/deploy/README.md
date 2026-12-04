@@ -1,7 +1,7 @@
 # Публикация веб-клиента на GitHub Pages
 
-Публичная точка входа — [Gipny](https://gluckdev.github.io/gipny-i2p/).
-Мессенджер открывается по [адресу проекта](https://gluckdev.github.io/gipny-i2p/app/browser.html).
+Публичная точка входа — [Gipny](https://devsecopsina.github.io/gipny-i2p/).
+Мессенджер открывается по [адресу проекта](https://devsecopsina.github.io/gipny-i2p/app/browser.html).
 Pages раздаёт статические файлы. Браузер запускает WASM и хранит профиль локально.
 На 18 ноября 2026 года публичный `app/browser-config.json` возвращал HTTP 404.
 При первом запуске в таком состоянии доступны локальные функции. Для доставки
@@ -44,8 +44,8 @@ gh run list --repo gluckdev/gipny-i2p --workflow pages.yml --branch main --limit
 
 ## English
 
-The [landing page](https://gluckdev.github.io/gipny-i2p/) and
-[WASM messenger](https://gluckdev.github.io/gipny-i2p/app/browser.html)
+The [landing page](https://devsecopsina.github.io/gipny-i2p/) and
+[WASM messenger](https://devsecopsina.github.io/gipny-i2p/app/browser.html)
 are served under the repository prefix. On 18 November 2026 the public
 `app/browser-config.json` returned HTTP 404. A fresh browser can use local
 features in that state. Message delivery requires a working bridge and bootstrap data.

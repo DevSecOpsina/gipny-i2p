@@ -1,6 +1,6 @@
 # gipny.i2p
 
-[English](README.en.md) · [Сайт](https://gluckdev.github.io/gipny-i2p/) · [Веб-мессенджер](https://gluckdev.github.io/gipny-i2p/app/browser.html) · [Документация](docs/README.md)
+[English](README.en.md) · [Сайт](https://devsecopsina.github.io/gipny-i2p/) · [Веб-мессенджер](https://devsecopsina.github.io/gipny-i2p/app/browser.html) · [Документация](docs/README.md)
 
 Мессенджер с открытым исходным кодом: локальная личность, сквозное шифрование,
 переписка через I2P без регистрации номера телефона или email.

@@ -8,7 +8,7 @@
 
 Начните с [README](../README.md), [состояния функций](current-state.md) и
 [модели безопасности](../SECURITY.md). Откройте
-[браузерный клиент](https://gluckdev.github.io/gipny-i2p/app/browser.html)
+[браузерный клиент](https://devsecopsina.github.io/gipny-i2p/app/browser.html)
 или [руководство браузера](browser-messenger.md): работоспособность сети
 зависит от опубликованной конфигурации форвардера и свежего netDb.
 
