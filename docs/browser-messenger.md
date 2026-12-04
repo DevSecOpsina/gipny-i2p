@@ -1,7 +1,6 @@
 # Браузерный мессенджер / Browser messenger
 
-Сверка / Reviewed: 2026-11-18. Public Pages `browser-config.json` по последней
-проверке отвечает 404; публичный bridge не подтверждён. На baseline `2139725`
+Сетевые проверки / Transport checks (2026-11-18). На baseline `2139725`
 [CI WSS и WebRTC](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/43891713781)
 прошёл по 11 acceptance checks, включая файл и восстановление после reload/остановки
 хостинга. Это fixture, не физический телефон или TURN. Новые beta изменения
@@ -57,10 +56,12 @@ Cromite153.0.8010.37 отдельно проверен на Linux: при шта
 <a id="hosting-status"></a>
 ### Состояние размещения
 
-18 ноября публичный `app/browser-config.json` на GitHub Pages вернул HTTP 404.
-В репозитории отсутствовала переменная `GIPNY_BROWSER_CONFIG_JSON`. В свежем
-профиле доступны создание личности и чтение локальной истории. Адрес рабочего
-публичного моста для этого развёртывания пока не подтверждён.
+Сервис не держит собственных серверов. GitHub Actions раз в шесть часов
+публикует вместе с приложением подписанный снимок netDb. При холодном старте
+WASM проверяет подпись Ed25519 одного из двух встроенных ключей, возраст
+манифеста (до 24 часов, допустимое опережение 10 минут), SHA-256 архива,
+количество и подписи записей. RouterInfo годны до 36 часов. Для связи с I2P
+браузеру нужен доступный транспорт. [Публикация и ключи](browser-network-deployment.md)
 
 В beta при восстановлении интернета открытый профиль повторно запрашивает
 конфигурацию, если сеть не была настроена или запуск завершился ошибкой.
@@ -83,15 +84,9 @@ Cromite153.0.8010.37 отдельно проверен на Linux: при шта
 перезапуска, а тест WebRTC завершился на двустороннем звуке до проверки очереди.
 [Прогон 875a318](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/44312581501) · [Прогон b53459c](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/44322195198).
 
-Для размещения с форвардером оператор выполняет следующие шаги.
-
-1. Хост с публичным IP и доменом.
-2. TLS-сертификат для домена.
-3. Rust-форвардер `browser-router/forwarder`: путь `/stream` для WSS или `/rtc` и TURN для WebRTC; [его README](../browser-router/forwarder/README.md).
-4. Снапшот netDb, его SHA-256 и allowlist из `collect-netdb` / `prepare-netdb` в Actions.
-5. Capability-токен моста.
-6. Repository variable `GIPNY_BROWSER_CONFIG_JSON` по [схеме](#hosting-preparation) и повторный деплой Pages.
-7. Проверка: `curl -I https://devsecopsina.github.io/gipny-i2p/app/browser-config.json` возвращает 200, экран загрузки проходит шаг релея.
+Если сборщик получил меньше 16 пригодных записей или не смог подписать
+манифест, Pages оставляет предыдущую версию сайта. После истечения 24 часов
+холодный старт требует свежего манифеста.
 
 ### Самостоятельное приложение и роль хостинга
 
@@ -111,11 +106,11 @@ Cromite153.0.8010.37 отдельно проверен на Linux: при шта
 Кроме того, роутер сохраняет то, что узнал о сети за сессию: каждые 15 минут
 работы emissary отдаёт найденные RouterInfo, и полный набор (до 2048 записей,
 сначала самые свежие) пишется в отдельный публичный кэш тем же форматом архива.
-При старте сначала берётся опубликованный снапшот (его узлы есть в allowlist
-моста), затем — сохранённые записи; если снапшот недоступен, достаточно
-сохранённых. Каждая запись проверяется так же, как в снапшоте.
+Для подписанного снимка клиент может начать с достаточно свежего сохранённого
+netDb. Для архива из кэша он получает и проверяет актуальный манифест.
+В режиме с пином сначала проверяются локальный архив и сохранённые записи.
 
-Для повторного сетевого запуска без хостинга нужны рабочий мост, доступная I2P
+Для повторного сетевого запуска без хостинга нужны доступный транспорт, сеть I2P
 и ещё свежие записи узлов. RouterInfo старше 36 часов не принимается: наличие
 кэша не продлевает этот срок. Если кэш устарел, нужен доступный источник свежего
 bootstrap и соответствующая конфигурация. Сохранённый живой netDb продлевает
@@ -271,8 +266,7 @@ WebSocket к точному `signaling_url`, без подпротокола и 
 ```json
 {
   "transport": "webrtc",
-  "snapshot_url": "https://chat.example.org/snapshot.tar.gz",
-  "snapshot_sha256": "<64 hex characters>",
+  "snapshot_url": "https://devsecopsina.github.io/gipny-i2p/app/snapshots/latest.json",
   "forwarder_url": "wss://bridge.example.org/rtc",
   "capability": "<43 base64url characters>",
   "rtc_ice_policy": "relay",
@@ -296,15 +290,11 @@ link-local диапазонов IPv4/IPv6), `no-multicast-peers`, `no-tcp-relay`
 Иначе это открытый relay. Прокси перед мостом должен пропускать WebSocket Ping
 (мост шлёт его каждые 20 с); для `"webrtc"` мосту нужен `--rtc-public-ip` или
 публичный `--rtc-bind` и открытый диапазон эфемерных UDP-портов.
-Pages берёт эту публичную конфигурацию из repository variable
-`GIPNY_BROWSER_CONFIG_JSON`; отсутствие переменной оставляет клиент offline
-(так на 2026-11-08, см. [состояние размещения](#hosting-status)).
-`scripts/prepare-browser-config.py` проверяет данные без вывода их значений.
-
-Снимок и allowlist формируют `collect-netdb` / `prepare-netdb` в GitHub Actions.
-Обновляйте согласованно snapshot, SHA256 и allowlist. Для постоянно доступного
-сервиса нужен оператор свежих данных. [Rust-мост и TLS/CDN](../browser-router/forwarder/README.md).
-Публичный мост, TURN, сертификаты и домен этой правкой не развёртываются.
+Pages по умолчанию задаёт URL своего `app/snapshots/latest.json` и маршрут
+`raw`. Собственный набор транспортов и URL задаётся полным JSON в публичной
+переменной `GIPNY_BROWSER_CONFIG_JSON`. Для манифеста опустите `snapshot_sha256`.
+Прежний URL архива требует пина из 64 hex-цифр. В обоих случаях нужен HTTPS
+без credentials, query и fragment. [Формат и ротация ключей](browser-network-deployment.md)
 
 <a id="validation-and-artifacts"></a>
 ### Проверки
@@ -322,8 +312,8 @@ reseed остаётся запасным путём, снапшот холодн
 сна, смены Wi-Fi/mobile, переполнения очередей и ухода со страницы.
 Движок Safari проверяется в CI: job `wasm` открывает собранный клиент в
 Playwright WebKit на Linux (`ui/tests/webkit-smoke.mjs`, артефакт
-`browser-webkit-smoke`): страница отдаётся без `browser-config.json`, как на
-Pages сегодня, создаётся профиль, чаты должны открыться с уведомлением о
+`browser-webkit-smoke`): страница отдаётся без `browser-config.json`,
+создаётся профиль, чаты должны открыться с уведомлением о
 хостинге, профиль должен остаться после перезагрузки. Нужен persistent-контекст:
 в эфемерном WebKit не даёт OPFS. Системный WebKitGTK 2.52 этот путь не выполняет
 (нет OPFS sync access handles). Настоящий Safari и телефон CI не заменяет.
@@ -380,9 +370,13 @@ Even in an isolated context, verification stays serial until the pool is ready.
 
 ### Hosting status
 
-On November 18 the public Pages deployment returned HTTP 404 for
-`app/browser-config.json`. A fresh profile could open offline and read saved
-chats. The deployment still needs a verified public bridge.
+The service runs without its own servers. Every six hours GitHub Actions
+publishes a signed netDb snapshot alongside the app. On a cold start, WASM
+checks the Ed25519 signature against either embedded key, the manifest age
+(up to 24 hours, with up to 10 minutes of forward clock skew), the archive
+SHA-256, the record count and the individual peer signatures. RouterInfos
+expire after 36 hours. Connecting to I2P requires an available browser transport.
+[Publication and keys](browser-network-deployment.md)
 
 When connectivity returns, the beta client checks for updated configuration if
 the router was unconfigured or startup failed. If connectivity returns on the
@@ -398,15 +392,8 @@ On `b53459c` the WSS receiver timed out after 300 seconds waiting for the
 queued message, and the WebRTC run stopped at the bidirectional audio check
 before it could test recovery. [Run on 875a318](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/44312581501) · [Run on b53459c](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/44322195198).
 
-Deployments using a forwarder require the following steps.
-
-1. A host with a public IP and a domain.
-2. A TLS certificate for the domain.
-3. The Rust forwarder `browser-router/forwarder`: path `/stream` for WSS, or `/rtc` plus TURN for WebRTC; [its README](../browser-router/forwarder/README.md).
-4. A netDb snapshot, its SHA-256 and the allowlist from `collect-netdb` / `prepare-netdb` in Actions.
-5. The bridge capability token.
-6. The repository variable `GIPNY_BROWSER_CONFIG_JSON` per the [schema](#hosting-preparation), then a Pages redeploy.
-7. Verification: `curl -I https://devsecopsina.github.io/gipny-i2p/app/browser-config.json` returns 200 and the boot screen passes the relay step.
+If the collector returns fewer than 16 usable records or signing fails, Pages
+keeps the previous deployment. After 24 hours cold starts require a fresh manifest.
 
 ### A standalone application and the hosting boundary
 
@@ -425,11 +412,11 @@ last verified netDb archive (4 MiB maximum). Every read rechecks SHA-256, peer
 signatures, network ID and RouterInfo freshness. The router also keeps what it
 learned: every 15 minutes of uptime emissary hands over discovered RouterInfos,
 and the full set (at most 2048, newest first) is written to a separate public
-cache in the same archive format. Startup takes the published snapshot first
-(its routers are in the bridge allowlist), then the saved records; without a
-snapshot the saved records alone suffice. Each record gets the same checks.
+cache in the same archive format. In signed mode a sufficiently fresh learned
+netDb can seed startup. Reading a published archive from cache requires a fresh,
+verified manifest. In pinned mode startup checks the cached archive and saved records first.
 
-Restarting online without the host requires a working bridge, I2P and still-fresh
+Restarting online without the host requires an available transport, I2P and fresh
 peer records. RouterInfos older than 36 hours are rejected; caching does not
 extend their lifetime. An expired cache requires fresh bootstrap data and its
 matching configuration. The saved live netDb keeps restarts warm while the
@@ -521,13 +508,13 @@ loopback, private, CGNAT and link-local IPv4/IPv6), `no-multicast-peers`,
 `no-tcp-relay`; with frequently refreshed configuration prefer TURN REST
 (`use-auth-secret`) with short lifetimes. Otherwise it is an open relay. Proxies
 in front of the bridge must pass WebSocket pings (sent every 20 seconds); WebRTC
-requires `--rtc-public-ip` or a public `--rtc-bind` and an open ephemeral UDP range. Pages reads `GIPNY_BROWSER_CONFIG_JSON`; without
-it, the client is offline. The preparation script validates without printing values.
+requires `--rtc-public-ip` or a public `--rtc-bind` and an open ephemeral UDP range.
 
-Generate fresh snapshots and allowlists with CI `collect-netdb` / `prepare-netdb`;
-publish matching SHA256/configuration. See [the Rust bridge guide](../browser-router/forwarder/README.md)
-for TLS/CDN and operating limits. This source change does not deploy a public
-bridge, TURN service, domain or certificate.
+Pages defaults to its own `app/snapshots/latest.json` and the `raw` route.
+Supply a complete public `GIPNY_BROWSER_CONFIG_JSON` to override the transports
+or source. Omit `snapshot_sha256` for the manifest. A legacy archive URL requires
+a 64-hex-digit pin. Both public URL forms require HTTPS without credentials,
+query or fragment. [Manifest format and key rotation](browser-network-deployment.md)
 
 ### Validation
 
@@ -542,8 +529,8 @@ step failed on data, not code. Chrome/Firefox/Safari,
 NAT, blocked UDP, TURN/TLS, sleep, network changes, bounded queues and lifecycle
 need explicit results. The Safari engine is checked in CI: the `wasm` job opens
 the built client in Playwright WebKit on Linux (`ui/tests/webkit-smoke.mjs`,
-artifact `browser-webkit-smoke`): the page is served without `browser-config.json`
-as Pages serves it today, a profile is created, the chats must open with the
+artifact `browser-webkit-smoke`): the page is served without `browser-config.json`,
+a profile is created, the chats must open with the
 hosting notice and the profile must survive a reload. It needs a persistent
 context; WebKit has no OPFS in an ephemeral one. The system WebKitGTK 2.52 does
 not run this path (no OPFS sync access handles). CI does not replace real Safari
