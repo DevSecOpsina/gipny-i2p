@@ -2299,7 +2299,7 @@ function initializeNativeOpen(root, browser) {
   apply();
   for (const action of actions) {
     action.addEventListener('click', () => {
-      if (!installed) { browser.location.href = 'https://github.com/gluckdev/gipny-i2p/releases'; return; }
+      if (!installed) { browser.location.href = 'https://github.com/DevSecOpsina/gipny-i2p/releases'; return; }
       let opened = false;
       const mark = () => { opened = true; };
       browser.addEventListener?.('blur', mark, { once: true });

@@ -25,17 +25,17 @@ GIPNY_TEST_TRANSLATED=missing GIPNY_TEST_ARM64=1
 if detect_agent_arch linux mipsel 2>/dev/null; then echo 'Unsupported CPU accepted' >&2; exit 1; fi
 unset -f sysctl
 
-release_base=https://github.com/gluckdev/gipny-i2p/releases/download/v1.2.3
+release_base=https://github.com/DevSecOpsina/gipny-i2p/releases/download/v1.2.3
 amd_url=$release_base/gipny-agent_1.2.3_darwin-amd64.tar.gz
 arm_url=$release_base/gipny-agent_1.2.3_darwin-arm64.tar.gz
 sums_url=$release_base/SHA256SUMS.txt
-selected=$(select_agent_release_urls gluckdev/gipny-i2p 1.2.3 darwin arm64 <<< "$amd_url"$'\n'"$arm_url"$'\n'"$sums_url")
+selected=$(select_agent_release_urls DevSecOpsina/gipny-i2p 1.2.3 darwin arm64 <<< "$amd_url"$'\n'"$arm_url"$'\n'"$sums_url")
 [[ $selected == "$arm_url"$'\n'"$sums_url" ]]
 # No emulated-Intel fallback when native ARM64 is absent; duplicates and
 # foreign repositories also fail before downloads or install writes.
 for urls in "$amd_url"$'\n'"$sums_url" "$arm_url"$'\n'"$arm_url"$'\n'"$sums_url" \
-  "$arm_url" "${arm_url/gluckdev\/gipny-i2p/foreign\/repo}"$'\n'"$sums_url"; do
-  if select_agent_release_urls gluckdev/gipny-i2p 1.2.3 darwin arm64 <<< "$urls" >/dev/null 2>&1; then
+  "$arm_url" "${arm_url/DevSecOpsina\/gipny-i2p/foreign\/repo}"$'\n'"$sums_url"; do
+  if select_agent_release_urls DevSecOpsina/gipny-i2p 1.2.3 darwin arm64 <<< "$urls" >/dev/null 2>&1; then
     echo 'Missing/ambiguous/foreign native package accepted' >&2; exit 1
   fi
 done

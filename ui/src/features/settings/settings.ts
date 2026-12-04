@@ -663,7 +663,7 @@ export class SettingsModal {
 
 /** Build the command from the current identity and its receiving relay. */
 function remoteAgentModal(store: Store, close: () => void): HTMLElement {
-  const base = 'https://raw.githubusercontent.com/gluckdev/gipny-i2p/main/scripts/';
+  const base = 'https://raw.githubusercontent.com/DevSecOpsina/gipny-i2p/main/scripts/';
   const platforms = [
     { title: 'Linux / macOS · root', script: 'root' },
     { title: tr('settings.linux_without_root'), script: 'user' },

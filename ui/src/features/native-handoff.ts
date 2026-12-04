@@ -1,7 +1,7 @@
 import { h } from '../app/view';
 import { onLangChange, t } from './localization/i18n';
 
-const releases = 'https://github.com/gluckdev/gipny-i2p/releases';
+const releases = 'https://github.com/DevSecOpsina/gipny-i2p/releases';
 // These versioned assets exist even when GitHub's /latest has no stable release.
 const downloadBase = releases + '/download/v0.5.0-rc3/gipny-i2p_0.5.0-rc3_';
 const hideKey = 'gipny:hide-native-prompt';

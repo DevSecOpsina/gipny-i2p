@@ -1,4 +1,4 @@
-//! Auto-update: check GitHub Releases for a newer `gluckdev/gipny-i2p` tag,
+//! Auto-update: check GitHub Releases for a newer `DevSecOpsina/gipny-i2p` tag,
 //! download the asset for this platform, and install it without disrupting
 //! the session that is running — the new build takes effect the *next* time
 //! this process starts, never this one.
@@ -27,7 +27,7 @@ mod windows_target;
 use windows_target::{package_version as windows_package_version, target_suffix as windows_target_suffix};
 
 /// owner/repo on GitHub whose releases are checked.
-pub const GITHUB_REPO: &str = "gluckdev/gipny-i2p";
+pub const GITHUB_REPO: &str = "DevSecOpsina/gipny-i2p";
 
 /// Refuse anything absurdly large rather than trust a response's declared
 /// size unconditionally.

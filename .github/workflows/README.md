@@ -140,7 +140,7 @@ pre-release ассет, который не вытесняет ничто.
 ## Как проверить
 
 - Статус: `gh run list --limit 10`, `gh run view <id> --json jobs`, `gh pr checks <номер>`.
-- Лог джобы, в том числе ещё идущей: `gh api repos/gluckdev/gipny-i2p/actions/jobs/<job-id>/logs`.
+- Лог джобы, в том числе ещё идущей: `gh api repos/DevSecOpsina/gipny-i2p/actions/jobs/<job-id>/logs`.
 - Доставку по живой i2p проверяет ручной запуск `e2e-i2pd` на нужной ветке (через страницу Actions). Смотреть на `[e2e] SUCCESS` в логе.
 - Страницу релиза без публикации даёт ручной запуск `release` (артефакт `release-page-preview`).
 - Синтаксис YAML локально: `python3 -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))" .github/workflows/<файл>.yml`.

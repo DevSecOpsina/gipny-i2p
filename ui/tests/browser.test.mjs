@@ -22,7 +22,7 @@ const { nativeDownload, nativeInstalled, installNativeHandoff } = await import(p
 after(async () => { await win.happyDOM.abort(); await rm(dir, { recursive: true, force: true }); });
 
 test('native downloads select a published installer for the reported platform', () => {
-  const assets = 'https://github.com/gluckdev/gipny-i2p/releases/download/v0.5.0-rc3/gipny-i2p_0.5.0-rc3_';
+  const assets = 'https://github.com/DevSecOpsina/gipny-i2p/releases/download/v0.5.0-rc3/gipny-i2p_0.5.0-rc3_';
   for (const [userAgent, platform, suffix] of [
     ['Windows NT 10.0; Win64; x64', 'Win32', 'x64-setup.exe'],
     ['X11; Linux x86_64', 'Linux x86_64', 'amd64.AppImage'],
@@ -104,7 +104,7 @@ test('startup card offers installation until a native app is confirmed, and loca
   assert.equal(close.getAttribute('aria-label'), 'Close');
   assert.equal(download.textContent, 'Download for Windows (.exe)');
   assert.match(download.href, /x64-setup\.exe$/);
-  assert.equal(builds.href, 'https://github.com/gluckdev/gipny-i2p/releases');
+  assert.equal(builds.href, 'https://github.com/DevSecOpsina/gipny-i2p/releases');
   assert.equal(card.lastElementChild, builds);
   for (const lang of ['ru', 'uk', 'de', 'km', 'vi', 'hi', 'zh', 'en']) {
     ui.setLang(lang);

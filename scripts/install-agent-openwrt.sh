@@ -135,7 +135,7 @@ available=$(df -Pk "$prefix" | awk 'NR==2 {print $4}')
 stage=$(mktemp -d "$prefix/.install.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
-repo=gluckdev/gipny-i2p
+repo=DevSecOpsina/gipny-i2p
 if [ "$version" = latest ]; then endpoint=latest; else endpoint="tags/$version"; fi
 fetch "https://api.github.com/repos/$repo/releases/$endpoint" "$stage/release.json"
 tag=$(jsonfilter -i "$stage/release.json" -e '@.tag_name')

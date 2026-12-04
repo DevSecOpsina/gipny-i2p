@@ -266,7 +266,7 @@ async function snapshot(width, language, height) {
   for (const link of data.downloads) {
     const url = new URL(link.href);
     assert(url.protocol === 'https:' && url.hostname === 'github.com'
-      && /^\/gluckdev\/gipny-i2p\/releases\/download\//.test(url.pathname), `${name}: invalid download URL ${link.href}`);
+      && /^\/DevSecOpsina\/gipny-i2p\/releases\/download\//.test(url.pathname), `${name}: invalid download URL ${link.href}`);
     assert(link.visible && link.text, `${name}: hidden/empty download link`);
   }
   await cdp.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });

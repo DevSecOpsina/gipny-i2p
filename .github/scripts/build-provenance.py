@@ -82,7 +82,7 @@ def source_identity():
     expected = os.environ.get('GITHUB_SHA', actual)
     if actual != expected:
         raise ValueError(f'checkout {actual} differs from workflow source {expected}')
-    repository = os.environ.get('GITHUB_REPOSITORY', 'gluckdev/gipny-i2p')
+    repository = os.environ.get('GITHUB_REPOSITORY', 'DevSecOpsina/gipny-i2p')
     return {'repository': f'https://github.com/{repository}', 'commit': actual,
             'submodules': [{'path': prefix.rstrip('/'), 'commit': commit, 'gitlink': pinned}
                            for _, prefix, commit, pinned in repositories() if prefix]}

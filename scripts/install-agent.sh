@@ -73,7 +73,7 @@ select_agent_release_urls() {
 }
 if [[ -n ${BASH_SOURCE[0]:-} && ${BASH_SOURCE[0]} != "$0" ]]; then return; fi
 
-REPO=gluckdev/gipny-i2p
+REPO=DevSecOpsina/gipny-i2p
 MASTER='' NAME='' DATA='' CWD='' TIMEOUT=120 VERSION=latest ACTION=install
 fail() { printf 'Ошибка: %s\n' "$*" >&2; exit 1; }
 help() {

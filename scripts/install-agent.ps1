@@ -92,7 +92,7 @@ function Select-GipnyWindowsReleaseAssets {
     if ($manifests.Count -ne 1) { throw 'Release must contain exactly one SHA256SUMS.txt.' }
     foreach ($asset in @($assets[0], $manifests[0])) {
         $url = [string]$asset.browser_download_url
-        if (-not $url.StartsWith('https://github.com/gluckdev/gipny-i2p/releases/download/', [StringComparison]::Ordinal) -or
+        if (-not $url.StartsWith('https://github.com/DevSecOpsina/gipny-i2p/releases/download/', [StringComparison]::Ordinal) -or
             -not $url.EndsWith('/' + $asset.name, [StringComparison]::Ordinal)) {
             throw 'Release asset has an unexpected download URL.'
         }
@@ -100,7 +100,7 @@ function Select-GipnyWindowsReleaseAssets {
     return [pscustomobject]@{ Version = $version; AssetName = $assetName; Archive = $assets[0]; Manifest = $manifests[0] }
 }
 
-# Invoke with: irm https://raw.githubusercontent.com/gluckdev/gipny-i2p/main/scripts/install-agent.ps1 | iex
+# Invoke with: irm https://raw.githubusercontent.com/DevSecOpsina/gipny-i2p/main/scripts/install-agent.ps1 | iex
 # Then: Install-GipnyAgent -Master '<card>' (in an elevated PowerShell).
 function Install-GipnyAgent {
     [CmdletBinding()]
@@ -154,7 +154,7 @@ function Install-GipnyAgent {
     }
     $arch = Get-GipnyWindowsArchitecture
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $release = Invoke-RestMethod 'https://api.github.com/repos/gluckdev/gipny-i2p/releases/latest'
+    $release = Invoke-RestMethod 'https://api.github.com/repos/DevSecOpsina/gipny-i2p/releases/latest'
     $selection = Select-GipnyWindowsReleaseAssets -Release $release -Architecture $arch
     $version = $selection.Version
     $assetName = $selection.AssetName

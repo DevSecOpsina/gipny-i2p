@@ -26,8 +26,8 @@ Pages раздаёт статические файлы. Браузер запу�
    её снова. Очистка данных сайта может удалить профиль и переписку.
 
 ```sh
-gh workflow run pages.yml --repo gluckdev/gipny-i2p --ref main
-gh run list --repo gluckdev/gipny-i2p --workflow pages.yml --branch main --limit 5
+gh workflow run pages.yml --repo DevSecOpsina/gipny-i2p --ref main
+gh run list --repo DevSecOpsina/gipny-i2p --workflow pages.yml --branch main --limit 5
 ```
 
 Для сетевого размещения оператор публикует HTTPS-снимок netDb и WSS-мост, задаёт
@@ -39,7 +39,7 @@ gh run list --repo gluckdev/gipny-i2p --workflow pages.yml --branch main --limit
 важно получить сообщение на втором устройстве.
 
 Каталог на главной показывает пакеты последнего стабильного выпуска.
-Предварительные версии перечислены в [GitHub Releases](https://github.com/gluckdev/gipny-i2p/releases).
+Предварительные версии перечислены в [GitHub Releases](https://github.com/DevSecOpsina/gipny-i2p/releases).
 Публикация Pages имеет отдельный workflow и жизненный цикл.
 
 ## English

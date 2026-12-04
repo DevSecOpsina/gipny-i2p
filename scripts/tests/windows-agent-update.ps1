@@ -42,7 +42,7 @@ try {
     $env:PROCESSOR_ARCHITECTURE = $oldArchitecture
     $env:PROCESSOR_ARCHITEW6432 = $oldWowArchitecture
 }
-$releaseBase = 'https://github.com/gluckdev/gipny-i2p/releases/download/v1.2.3/'
+$releaseBase = 'https://github.com/DevSecOpsina/gipny-i2p/releases/download/v1.2.3/'
 $amdAsset = @{ name = 'gipny-agent_1.2.3_windows-amd64.tar.gz'; browser_download_url = $releaseBase + 'gipny-agent_1.2.3_windows-amd64.tar.gz' }
 $armAsset = @{ name = 'gipny-agent_1.2.3_windows-arm64.tar.gz'; browser_download_url = $releaseBase + 'gipny-agent_1.2.3_windows-arm64.tar.gz' }
 $sumAsset = @{ name = 'SHA256SUMS.txt'; browser_download_url = $releaseBase + 'SHA256SUMS.txt' }

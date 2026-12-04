@@ -8,7 +8,7 @@ export const screenshots = ['chat-ru-desktop', 'chat-en-desktop', 'chat-ru-mobil
 export const publicFiles = ['index.html', 'styles.css', 'main.js', 'assets/logo.svg', ...screenshots];
 export const catalogKeys = ['catalogRelease', 'catalogSystem', 'catalogChoose', 'catalogDownload', 'catalogAll', 'catalogHelp', 'catalogUnavailable'];
 
-const repository = 'https://github.com/gluckdev/gipny-i2p';
+const repository = 'https://github.com/DevSecOpsina/gipny-i2p';
 const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const translated = key => '<span data-i18n="' + key + '">' + escapeHtml(messages.ru[key]) + '</span>';
 
@@ -61,10 +61,10 @@ export function releaseCatalog(release) {
       typeof release.published_at !== 'string' || !Number.isFinite(Date.parse(release.published_at)) ||
       typeof release.tag_name !== 'string' || !/^v?\d+\.\d+\.\d+$/.test(release.tag_name) ||
       !Number.isSafeInteger(release.id) || release.id <= 0 ||
-      release.url !== 'https://api.github.com/repos/gluckdev/gipny-i2p/releases/' + release.id ||
+      release.url !== 'https://api.github.com/repos/DevSecOpsina/gipny-i2p/releases/' + release.id ||
       release.html_url !== repository + '/releases/tag/' + release.tag_name ||
       !Array.isArray(release.assets) || release.assets.length === 0 || release.assets.length > 64) {
-    throw new Error('Expected a published stable release from gluckdev/gipny-i2p');
+    throw new Error('Expected a published stable release from DevSecOpsina/gipny-i2p');
   }
   const version = release.tag_name.replace(/^v/, '');
   const names = new Set();

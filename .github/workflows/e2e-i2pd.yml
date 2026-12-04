@@ -357,7 +357,7 @@ jobs:
     needs: [head, e2e, e2e-both-first, e2e-offline, e2e-agent]
     if: >-
       !(github.event_name == 'workflow_dispatch' && inputs.throughput == true) &&
-      github.repository == 'gluckdev/gipny-i2p' &&
+      github.repository == 'DevSecOpsina/gipny-i2p' &&
       github.ref_type == 'branch' &&
       needs.head.outputs.mode == 'upstream' &&
       (github.event_name == 'schedule' ||

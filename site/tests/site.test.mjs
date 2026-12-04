@@ -268,9 +268,9 @@ function releaseFixture(version = '0.4.18', extended = false) {
     ] : []),
     'SHA256SUMS.txt',
   ];
-  const base = 'https://github.com/gluckdev/gipny-i2p/releases/';
+  const base = 'https://github.com/DevSecOpsina/gipny-i2p/releases/';
   return {
-    id: 400014206, url: 'https://api.github.com/repos/gluckdev/gipny-i2p/releases/400014206',
+    id: 400014206, url: 'https://api.github.com/repos/DevSecOpsina/gipny-i2p/releases/400014206',
     html_url: base + 'tag/v' + version, tag_name: 'v' + version,
     published_at: '2026-10-29T00:00:00Z', draft: false, prerelease: false,
     body: '<script>alert("unused release prose")</script>',
@@ -318,7 +318,7 @@ test('Windows ARM64 is offered only when its exact native asset exists', () => {
   const release = releaseFixture('0.5.0');
   const suffixes = ['gipny-i2p_0.5.0_arm64-setup.exe', 'gipny-agent_0.5.0_windows-arm64.tar.gz'];
   for (const name of suffixes) release.assets.push({ name, state: 'uploaded', size: 5_000_000,
-    browser_download_url: 'https://github.com/gluckdev/gipny-i2p/releases/download/v0.5.0/' + name });
+    browser_download_url: 'https://github.com/DevSecOpsina/gipny-i2p/releases/download/v0.5.0/' + name });
   const catalog = releaseCatalog(release);
   const arm = nativeChoices(catalog).filter(asset => asset.platform === 'Windows' && asset.arch === 'ARM64');
   assert.equal(arm.length, 1);
@@ -359,7 +359,7 @@ test('catalog rejects unpublished, foreign, mismatched, incomplete or injected r
     value => { value.published_at = null; },
     value => { value.tag_name = 'v0.4.18"><script>'; },
     value => { value.html_url = 'https://github.com/attacker/gipny-i2p/releases/tag/v0.4.18'; },
-    value => { value.url = value.url.replace('gluckdev', 'attacker'); },
+    value => { value.url = value.url.replace('DevSecOpsina', 'attacker'); },
     value => { value.assets[0].state = 'new'; },
     value => { value.assets[0].size = 0; },
     value => { value.assets[0].size = Number.MAX_SAFE_INTEGER + 1; },
@@ -368,7 +368,7 @@ test('catalog rejects unpublished, foreign, mismatched, incomplete or injected r
     value => { value.assets[0].browser_download_url += '?redirect=evil'; },
     value => { value.assets[0].browser_download_url = value.assets[0].browser_download_url.replace('/v0.4.18/', '/v0.4.17/'); },
     value => { value.assets[0].name = 'bad"><img src=x onerror=alert(1)>.exe'; },
-    value => { value.assets[0].name = 'gipny-i2p_0.4.18_mips.apk'; value.assets[0].browser_download_url = 'https://github.com/gluckdev/gipny-i2p/releases/download/v0.4.18/' + value.assets[0].name; },
+    value => { value.assets[0].name = 'gipny-i2p_0.4.18_mips.apk'; value.assets[0].browser_download_url = 'https://github.com/DevSecOpsina/gipny-i2p/releases/download/v0.4.18/' + value.assets[0].name; },
   ];
   const parent = await mkdtemp(resolve(tmpdir(), 'gipny-catalog-invalid-'));
   try {
@@ -525,7 +525,7 @@ test('native action offers installation until the browser confirms an installed 
   assert.equal(doc.nativeOpen.length, 3);
   assert.equal(doc.nativeOpen[0].textContent, messages.en.download);
   doc.nativeOpen[0].listeners.click();
-  assert.deepEqual(f.navigations, ['https://github.com/gluckdev/gipny-i2p/releases']);
+  assert.deepEqual(f.navigations, ['https://github.com/DevSecOpsina/gipny-i2p/releases']);
   await Promise.resolve();
   assert.equal(doc.nativeOpen[1].textContent, messages.en.download);
 });
@@ -580,7 +580,7 @@ test('web copy promises full feature parity and two intermediate tunnel hops in 
 
 test('download rendering preserves native choices and localizes the unsupported-device browser fallback', async () => {
   const doc = documentFixture();
-  const option = { value: 'https://github.com/gluckdev/gipny-i2p/releases/download/v1/package.apk', dataset: { platform: 'Android', architecture: 'arm64', size: '5 MB' }, textContent: 'Android ARM64' };
+  const option = { value: 'https://github.com/DevSecOpsina/gipny-i2p/releases/download/v1/package.apk', dataset: { platform: 'Android', architecture: 'arm64', size: '5 MB' }, textContent: 'Android ARM64' };
   const select = new Element();
   select.options = [option]; select.selectedOptions = [option]; select.value = '';
   const nodes = Object.fromEntries(['download-primary', 'download-detail', 'download-unavailable', 'download-choice'].map(id => ['#' + id, new Element()]));
