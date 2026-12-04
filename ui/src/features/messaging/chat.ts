@@ -136,9 +136,10 @@ export class ChatView extends View {
     this.sub(store.contacts, updateLayouts, false);
     this.sub(store.messages, updateLayouts, false);
     const isGroup = target.kind === 'group';
-    const title = isGroup
-      ? (store.groups.get().find((g) => g.id === target.id)?.name ?? 'group')
-      : (store.contacts.get().find((c) => c.id === target.id)?.name ?? tr('auth.unknown'));
+    const name = isGroup
+      ? store.groups.get().find((g) => g.id === target.id)?.name
+      : store.contacts.get().find((c) => c.id === target.id)?.name;
+    const title = name ?? (isGroup ? 'group' : tr('auth.unknown'));
 
     const subEl = h('div', { class: 'chat-sub' });
     this.typingHeader = h('div', { class: 'chat-typing', style: { display: 'none' } });
@@ -420,7 +421,7 @@ export class ChatView extends View {
         }, icon('back')),
         headerAvatar,
         h('div', { class: 'chat-heading' },
-          h('h1', { class: 'chat-title', title, tabindex: '-1' }, title),
+          h('h1', { class: 'chat-title', title, 'data-ellipsis': name ? '' : null, tabindex: '-1' }, title),
           subEl,
           statusEl,
           this.typingHeader,

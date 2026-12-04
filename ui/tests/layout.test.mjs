@@ -14,19 +14,47 @@ const artifacts = process.env.GIPNY_LAYOUT_ARTIFACTS;
 if (artifacts) await mkdir(artifacts, { recursive: true });
 const results = [];
 const jobs = [];
-for (const theme of ['light', 'dark']) for (const osk of [false, true]) for (const scene of scenes) for (const viewport of sizes) jobs.push({ scene, theme, osk, viewport, lang: 'en' });
-for (const lang of ['ru', 'uk', 'de', 'km', 'vi', 'hi', 'zh', 'es']) for (const theme of ['light', 'dark']) for (const osk of [false, true]) for (const scene of ['auth', 'select', 'unlock', 'boot', 'settings']) jobs.push({ scene, theme, osk, viewport: sizes[0], lang });
-function measure() {
+for (const lang of ['en', 'ru', 'uk', 'de', 'km', 'vi', 'hi', 'zh', 'es']) {
+  for (const scene of scenes) for (const viewport of sizes) {
+    for (const theme of ['light', 'dark']) for (const osk of [false, true]) jobs.push({ scene, theme, osk, viewport, lang });
+  }
+}
+function measure({ scene, viewport }) {
   const root = document.documentElement, vw = root.clientWidth;
+  const location = `(${root.lang}, ${scene}, ${viewport.width}x${viewport.height})`;
   const offenders = [];
   for (const el of document.body.querySelectorAll('*')) {
     const rect = el.getBoundingClientRect();
+    if (!rect.width && !rect.height) continue;
+    const name = [el.localName, ...el.classList].join('.');
+    const control = el.matches('button, label, [role="button"], [role="tab"], [role="menuitem"], .modal-title, .opt-title');
+    const ownText = [...el.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+    if (ownText || (control && el.textContent.trim())) {
+      const css = getComputedStyle(el);
+      const wide = el.scrollWidth > el.clientWidth + 1;
+      const tall = el.scrollHeight > el.clientHeight + 1;
+      const fullText = el.textContent.trim();
+      const identifier = el.hasAttribute('data-ellipsis') && css.textOverflow === 'ellipsis' && css.whiteSpace === 'nowrap' &&
+        [el.getAttribute('title'), el.getAttribute('aria-label')].includes(fullText);
+      if (wide && !identifier && (['hidden', 'clip'].includes(css.overflowX) || css.textOverflow === 'ellipsis')) {
+        offenders.push(`${name} ${location}: text width ${el.scrollWidth} > ${el.clientWidth}`);
+      }
+      // Resolved CSS height is in pixels even for auto-height elements. Test
+      // constrained text boxes and controls, leaving scrollable content alone.
+      if (tall) {
+        const scrollable = ['auto', 'scroll'].includes(css.overflowY);
+        const constrained = css.overflowY !== 'visible' || css.maxHeight !== 'none' || String(el.computedStyleMap().get('height')) !== 'auto';
+        if (control || (constrained && !scrollable)) {
+          offenders.push(`${name} ${location}: text height ${el.scrollHeight} > ${el.clientHeight}`);
+        }
+      }
+    }
     if (rect.width === 0 || (rect.right <= vw + 1 && rect.left >= -1)) continue;
     let clipped = false;
     for (let parent = el.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
       if (getComputedStyle(parent).overflowX !== 'visible') { clipped = true; break; }
     }
-    if (!clipped) offenders.push(`${el.tagName}.${el.className}: ${rect.left}..${rect.right}`);
+    if (!clipped) offenders.push(`${name} ${location}: ${rect.left}..${rect.right}`);
   }
   const card = document.querySelector('.auth-card');
   let need = null;
@@ -60,24 +88,39 @@ async function run() {
       await page.goto(`${base}/dev/frame.html?${params}`);
       if (scene === 'boot') await page.waitForSelector('.boot-card');
       else await page.waitForSelector(`[data-preview-ready="${scene}"]`);
-      const field = page.locator('.chat-input textarea, input.input:not([type="hidden"]), textarea').filter({ visible: true }).first();
+      const field = page.locator(scene === 'list' ? '.sidebar-search' : 'input.input:not([type="hidden"]), textarea').filter({ visible: true }).first();
       if (osk && await field.count()) {
         await field.focus();
         await page.waitForSelector('.osk:not([hidden])');
       }
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await page.waitForTimeout(80);
-      const result = await page.evaluate(measure);
+      assert.equal(await page.locator('html').getAttribute('lang'), lang, label);
+      const result = await page.evaluate(measure, job);
+      const measureStep = async step => {
+        const next = await page.evaluate(measure, { scene: `${scene}/${step}`, viewport });
+        result.offenders.push(...next.offenders);
+        result.overflow = Math.max(result.overflow, next.overflow);
+        return next;
+      };
       if (scene === 'auth') {
         await page.locator('#create-name').fill('Preview');
         await page.locator('.auth-actions .btn:not(.btn-ghost)').click();
+        await measureStep('password');
         await page.locator('#create-password').fill('preview-password');
         await page.locator('#create-confirm').fill('preview-password');
         await page.locator('.auth-actions .btn:not(.btn-ghost)').click();
         await page.locator('.auth-security summary').click();
-        const expanded = await page.evaluate(measure);
+        const expanded = await measureStep('security');
         result.expandedNeed = expanded.need;
-
+      } else if (scene === 'list') {
+        await page.locator('.sidebar-actions .icon-btn-accent').click();
+        await page.waitForSelector('.ctx-menu');
+        await measureStep('menu');
+      } else if (scene === 'chat') {
+        await page.locator('.history-chip').click();
+        await page.waitForSelector('.history-options:not(.hidden), .history-prompt:not(.hidden)');
+        await measureStep('history');
       }
       results.push({ label, ...result, errors: [...errors] });
       const failed = result.overflow > 1 || result.offenders.length || (result.need && result.need > viewport.height) || (result.expandedNeed && result.expandedNeed > viewport.height) || !result.clear || errors.length;
@@ -140,5 +183,5 @@ try {
   if (artifacts) await writeFile(`${artifacts}/report.json`, JSON.stringify(results, null, 2));
   const failed = results.filter(r => r.overflow > 1 || r.offenders.length || (r.need && r.need > Number(r.label.match(/x(\d+)/)[1])) || (r.expandedNeed && r.expandedNeed > Number(r.label.match(/x(\d+)/)[1])) || !r.clear || r.errors.length);
   assert.equal(failed.length, 0, `${failed.length}/${results.length} layouts failed`);
-  console.log(`layout: ${results.length} scene/theme/viewport/keyboard combinations passed; no horizontal overflow, auth cards fit, focused fields clear the keyboard`);
+  console.log(`layout: ${results.length} scene/theme/viewport/keyboard combinations passed; labels and auth cards fit, focused fields clear the keyboard`);
 } finally { await browser.close(); await server.close(); }
