@@ -146,7 +146,7 @@ export class Sidebar extends View {
       reminders.el,
       this.listEl,
       h('button', { type: 'button', class: 'bugtracker-contact', onClick: () => this.openBugtracker() },
-        h('span', { class: 'bugtracker-icon', 'aria-hidden': 'true' }, '🐛'),
+        h('span', { class: 'bugtracker-icon', 'aria-hidden': 'true' }, icon('bug', 24)),
         h('span', { class: 'bugtracker-info' },
           h('span', { class: 'bugtracker-title' }, tr('sidebar.bugtracker')),
           h('span', { class: 'bugtracker-sub' }, tr('sidebar.report_bug')),
@@ -165,6 +165,7 @@ export class Sidebar extends View {
     this.sub(store.selectedChat, () => this.renderList(), false);
     this.sub(store.peerOnline, () => this.renderList(), false);
     this.sub(store.unread, () => this.renderList(), false);
+    this.sub(store.muted, () => this.renderList(), false);
     void Api.getContactFolders().then((f) => { this.folders = f; this.renderList(); });
     this.subs.push(onAvatarsChanged(() => { renderMe(); this.renderList(); }));
     this.subs.push(loadAvatarChoices());
@@ -285,24 +286,29 @@ export class Sidebar extends View {
   }
 
   private rowShell(target: ChatTarget, pinned: boolean, pic: HTMLElement, name: string, sub: string, when: number | null): HTMLElement {
-    const u = this.store.unread.get().get(targetKey(target)) ?? 0;
+    const key = targetKey(target);
+    const u = this.store.unread.get().get(key) ?? 0;
+    const muted = this.store.muted.get().has(key);
     const active = sameTarget(this.store.selectedChat.get(), target);
     pic.setAttribute('aria-hidden', 'true');
     return h('button', {
-      type: 'button', 'data-list-key': targetKey(target), 'aria-current': active ? 'true' : undefined,
-      class: 'contact' + (active ? ' active' : '') + (pinned ? ' pinned' : '') + (u > 0 ? ' has-unread' : ''),
+      type: 'button', 'data-list-key': key, 'aria-current': active ? 'true' : undefined,
+      class: 'contact' + (active ? ' active' : '') + (pinned ? ' pinned' : '') + (u > 0 ? ' has-unread' : '') + (muted ? ' muted' : ''),
       onClick: () => this.store.selectChat(target).catch(error => this.store.showToast(errorText(error), true)),
     },
       pic,
       h('span', { class: 'contact-info' },
         h('span', { class: 'contact-top' },
           h('span', { class: 'contact-name', title: name }, name),
-          h('span', { class: 'contact-when' }, fmtWhen(when)),
+          h('span', { class: 'contact-when' },
+            muted && h('span', { role: 'img', 'aria-label': tr('sidebar.muted'), title: tr('sidebar.muted') }, icon('bell-off', 14)),
+            fmtWhen(when),
+          ),
         ),
         h('span', { class: 'contact-bottom' },
           h('span', { class: 'contact-sub', title: sub }, sub),
-          pinned && h('span', { class: 'contact-pin', title: tr('sidebar.pinned') }, '📌'),
           u > 0 && h('span', { class: 'contact-badge' }, u > 99 ? '99+' : String(u)),
+          pinned && h('span', { class: 'contact-pin', role: 'img', 'aria-label': tr('sidebar.pinned'), title: tr('sidebar.pinned') }, icon('pin', 14)),
         ),
       ),
     );
@@ -366,6 +372,7 @@ export class Sidebar extends View {
   }
 
   private chatMenu(target: ChatTarget, pinned: boolean): MenuItem[] {
+    const muted = this.store.muted.get().has(targetKey(target));
     return [{
       label: tr('organizer.mark_unread'), onClick: async () => {
         const version = this.store.contentVersion;
@@ -376,6 +383,9 @@ export class Sidebar extends View {
           this.store.unread.update(m => new Map(m).set(key, Math.max(1, m.get(key) ?? 0)));
         } catch (error) { this.store.showToast(errorText(error), true); }
       },
+    }, {
+      label: muted ? tr('sidebar.unmute') : tr('sidebar.mute'),
+      onClick: () => this.store.toggleMute(target, !muted).catch((e) => this.store.showToast(errorText(e), true)),
     }, {
       label: pinned ? tr('chat.unpin') : tr('sidebar.pin_to_top'),
       onClick: () => {

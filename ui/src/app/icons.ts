@@ -19,6 +19,9 @@ const PATHS = {
   chevronRight: '<path d="m9 18 6-6-6-6"/>',
   more: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
   block: '<circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/>',
+  'bell-off': '<path d="m3 3 18 18M6.5 7.5C6 8.5 6 9.5 6 11c0 3-1 4.5-2 6h13M10 20a2.5 2.5 0 0 0 4 0M10 4.5a6 6 0 0 1 8 5.5v1c0 1.5.2 2.6.8 3.8"/>',
+  pin: '<path d="m14 3 7 7-3 1-3 4v3l-9-9h3l4-3zM10.5 13.5 4 20"/>',
+  bug: '<rect x="7" y="7" width="10" height="14" rx="5"/><path d="m9 7-2-4m8 4 2-4M7 10 4 8m13 2 3-2M7 14H3m14 0h4M7 17l-3 3m13-3 3 3M8 11h8m-4 0v6"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
 } as const;
 
