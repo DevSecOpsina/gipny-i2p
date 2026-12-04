@@ -57,6 +57,7 @@ and I2P delivers them through a separate transport bridge.
 |---|---|---|
 | Direct chats, groups, cards and fingerprints | Implemented | Implemented; separate browser validation |
 | End-to-end encryption | X3DH / Double Ratchet | Shared libcore cryptography |
+| Post-quantum key exchange (I2P transport) | i2pd hybrid ML-KEM + X25519 in NTCP2, SSU2 and ECIES garlic sessions only when built with OpenSSL ≥ 3.5; not verified per release target; messenger E2E (X3DH / Double Ratchet) is classical | Off: NTCP2 is X25519 only (`disable_pq: true`) |
 | Storage | SQLCipher and OS binding | Two encrypted OPFS slots; password / WebAuthn PRF |
 | Attachments | Inline and multipart | Multipart up to 2 GiB; separate OPFS, 16 MiB profile |
 | Router | Embedded libi2pd | Client-only emissary WASM |

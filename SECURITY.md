@@ -26,8 +26,8 @@ release notes — история, а не подтверждение подде�
 | Граница | Реализуемая защита | Что остаётся видимым или возможным |
 |---|---|---|
 | Сообщение | X3DH, Double Ratchet и аутентификация до передачи в I2P | Собеседник видит текст и может его сохранить; отсутствие потерь требует отдельных проверок состояния и ACK |
-| Native сеть | Встроенный i2pd, маршруты I2P | Провайдер видит сетевую активность; глобальная корреляция трафика не исключена |
-| Browser сеть | Client-only I2P в WASM; внешний WSS или WebRTC переносит NTCP2-шифротекст | Форвардер видит выбранный I2P-узел, время и объём; WSS/signaling и TURN имеют собственных операторов |
+| Native сеть | Встроенный i2pd, маршруты I2P; гибридный ML-KEM в транспорте — только при сборке с OpenSSL ≥ 3.5, E2E мессенджера классическое | Провайдер видит сетевую активность; глобальная корреляция трафика не исключена |
+| Browser сеть | Client-only I2P в WASM, NTCP2 только X25519 (PQ выключен); внешний WSS или WebRTC переносит NTCP2-шифротекст | Форвардер видит выбранный I2P-узел, время и объём; WSS/signaling и TURN имеют собственных операторов |
 | Native профиль | SQLCipher/vault и OS credential provider | Разблокированная ОС, native/GUI copies и crash/swap требуют отдельной модели угроз |
 | Browser профиль | AEAD-слоты OPFS, пароль/Argon2id, поддерживаемый WebAuthn PRF | Нет native mlock, SQLCipher или гарантии аппаратной привязки; удаление данных origin может уничтожить профиль |
 | Обновления | Обязательный SHA256, лимиты загрузки, provenance | Digest на той же странице релиза не является независимой подписью издателя |
@@ -83,8 +83,8 @@ The 0.5.0 source tree is prerelease code. Historical release notes do not prove
 current support or downloadable assets. Unfixed review details stay private.
 
 Messages use X3DH and Double Ratchet before transport. Recipients can retain
-plaintext. Native clients embed i2pd; browsers run a client-only I2P router in
-WASM. Providers still observe network activity; global traffic correlation is
+plaintext. Native clients embed i2pd (hybrid ML-KEM transport only when built with OpenSSL ≥ 3.5); browsers run a client-only I2P router in
+WASM with PQ disabled (X25519-only NTCP2). Messenger end-to-end encryption is classical. Providers still observe network activity; global traffic correlation is
 not excluded. WSS/WebRTC forwarders see entry peers, timing and volume, without
 terminating NTCP2 or holding messenger keys. WSS can use a compatible CDN;
 WebRTC uses ICE/DTLS/SCTP and needs a separate TURN service for relay-only ICE.
