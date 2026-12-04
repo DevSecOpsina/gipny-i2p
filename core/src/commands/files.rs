@@ -3,7 +3,10 @@
 use tauri::{AppHandle, State};
 
 use crate::core::PendingAttachment;
-use crate::dto::{AttachmentDto, FileProgressDto, MediaItemDto, MessageFilesDto};
+use crate::dto::{
+    AttachmentDto, ChatStorageDto, FileProgressDto, MediaItemDto, MessageFilesDto,
+    RemovedAttachmentsDto,
+};
 use crate::{base64_encode, core_of, err, parse_group_id, sanitizer, AppCtx};
 
 const SETTING_ATTACHMENT_PRIVACY: &str = "attachment_privacy";
@@ -35,6 +38,66 @@ pub(crate) async fn set_attachment_privacy(
             SETTING_ATTACHMENT_PRIVACY,
             if enabled { b"1" } else { b"0" },
         )
+        .map_err(err)
+}
+
+/// The download rule for incoming files in parts, in its stored text form
+/// (`image=N;audio=N;...`, N = largest size taken without asking).
+#[tauri::command]
+pub(crate) async fn get_attachment_download_policy(
+    ctx: State<'_, AppCtx>,
+) -> Result<String, String> {
+    let core = core_of(&ctx).await?;
+    Ok(core.db().download_policy().map_err(err)?.encode())
+}
+
+#[tauri::command]
+pub(crate) async fn set_attachment_download_policy(
+    policy: String,
+    ctx: State<'_, AppCtx>,
+) -> Result<(), String> {
+    if policy.len() > 256 {
+        return Err("invalid download policy".into());
+    }
+    let policy = gipny_libcore::files::policy::DownloadPolicy::parse(&policy);
+    core_of(&ctx)
+        .await?
+        .db()
+        .set_download_policy(&policy)
+        .map_err(err)
+}
+
+fn parse_file_offer_id(raw: &str) -> Result<[u8; 16], String> {
+    crate::hex_decode(raw)
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| "Invalid file id".into())
+}
+
+/// The recipient's tap: fetch the files of a message that were waiting.
+#[tauri::command]
+pub(crate) async fn accept_incoming_files(
+    message_id: i64,
+    file_id: String,
+    ctx: State<'_, AppCtx>,
+) -> Result<(), String> {
+    core_of(&ctx)
+        .await?
+        .accept_incoming_files(message_id, &parse_file_offer_id(&file_id)?)
+        .await
+        .map_err(err)
+}
+
+/// The refusal: drop the files that were waiting and tell their senders.
+#[tauri::command]
+pub(crate) async fn decline_incoming_files(
+    message_id: i64,
+    file_id: String,
+    ctx: State<'_, AppCtx>,
+) -> Result<(), String> {
+    core_of(&ctx)
+        .await?
+        .decline_incoming_files(message_id, &parse_file_offer_id(&file_id)?)
+        .await
         .map_err(err)
 }
 
@@ -218,7 +281,8 @@ pub(crate) async fn files_progress(
     Ok(rows
         .into_iter()
         .map(
-            |(name, size, done, total, incoming, status)| FileProgressDto {
+            |(name, size, done, total, incoming, status, file_id)| FileProgressDto {
+                file_id,
                 name,
                 size,
                 done,
@@ -259,7 +323,8 @@ pub(crate) async fn message_files(
             .map_err(err)?
             .into_iter()
             .map(
-                |(name, size, done, total, incoming, status)| FileProgressDto {
+                |(name, size, done, total, incoming, status, file_id)| FileProgressDto {
+                file_id,
                     name,
                     size,
                     done,
@@ -290,53 +355,83 @@ pub(crate) async fn cancel_files(message_id: i64, ctx: State<'_, AppCtx>) -> Res
         .map_err(err)
 }
 
+/// Files of a direct chat that are still available. `by_size` lists the
+/// biggest first instead of the newest.
 #[tauri::command]
 pub(crate) async fn list_media_contact(
     contact_id: i64,
     limit: i64,
+    by_size: Option<bool>,
     ctx: State<'_, AppCtx>,
 ) -> Result<Vec<MediaItemDto>, String> {
     let rows = core_of(&ctx)
         .await?
         .db()
-        .list_attachments_for_contact(contact_id, limit)
+        .list_attachments_for_contact(
+            contact_id,
+            limit.clamp(0, 5000),
+            by_size.unwrap_or(false),
+            crate::now_ms_helper(),
+        )
         .map_err(err)?;
-    Ok(rows
-        .into_iter()
-        .map(|(a, ts, spoiler)| MediaItemDto {
-            spoiler,
-            id: a.id,
-            message_id: a.message_id,
-            name: a.name,
-            size: a.size,
-            sent_at: ts,
-        })
-        .collect())
+    Ok(rows.into_iter().map(MediaItemDto::from).collect())
 }
 
 #[tauri::command]
 pub(crate) async fn list_media_group(
     group_id: String,
     limit: i64,
+    by_size: Option<bool>,
     ctx: State<'_, AppCtx>,
 ) -> Result<Vec<MediaItemDto>, String> {
     let gid = parse_group_id(&group_id)?;
     let rows = core_of(&ctx)
         .await?
         .db()
-        .list_attachments_for_group(&gid, limit)
+        .list_attachments_for_group(
+            &gid,
+            limit.clamp(0, 5000),
+            by_size.unwrap_or(false),
+            crate::now_ms_helper(),
+        )
         .map_err(err)?;
-    Ok(rows
-        .into_iter()
-        .map(|(a, ts, spoiler)| MediaItemDto {
-            spoiler,
-            id: a.id,
-            message_id: a.message_id,
-            name: a.name,
-            size: a.size,
-            sent_at: ts,
-        })
-        .collect())
+    Ok(rows.into_iter().map(MediaItemDto::from).collect())
+}
+
+/// How much room the available files of each chat take.
+#[tauri::command]
+pub(crate) async fn chat_storage(ctx: State<'_, AppCtx>) -> Result<Vec<ChatStorageDto>, String> {
+    let rows = core_of(&ctx)
+        .await?
+        .db()
+        .storage_by_chat(crate::now_ms_helper())
+        .map_err(err)?;
+    Ok(rows.into_iter().map(ChatStorageDto::from).collect())
+}
+
+/// Delete the local copy of the chosen files. Their messages keep their text
+/// and any other file; a file still being sent or received is left alone.
+#[tauri::command]
+pub(crate) async fn remove_attachments(
+    attachment_ids: Vec<i64>,
+    ctx: State<'_, AppCtx>,
+) -> Result<RemovedAttachmentsDto, String> {
+    if attachment_ids.len() > 500 || attachment_ids.iter().any(|id| *id <= 0) {
+        return Err("invalid attachment selection".into());
+    }
+    let outcome = core_of(&ctx)
+        .await?
+        .remove_attachment_content(&attachment_ids)
+        .map_err(err)?;
+    let mut message_ids: Vec<i64> = outcome.removed.iter().map(|(_, message)| *message).collect();
+    message_ids.sort_unstable();
+    message_ids.dedup();
+    Ok(RemovedAttachmentsDto {
+        removed: outcome.removed.len() as u32,
+        skipped: outcome.skipped,
+        freed: outcome.freed,
+        message_ids,
+    })
 }
 
 #[tauri::command]
@@ -345,11 +440,7 @@ pub(crate) async fn load_attachment(
     ctx: State<'_, AppCtx>,
 ) -> Result<String, String> {
     let core = core_of(&ctx).await?;
-    let att = core
-        .db()
-        .get_attachment(attachment_id)
-        .map_err(err)?
-        .ok_or("not found")?;
+    let att = core.live_attachment(attachment_id).map_err(err)?;
     let bytes = core.read_attachment(&att).map_err(err)?;
     Ok(base64_encode(&bytes))
 }
@@ -365,11 +456,7 @@ pub(crate) async fn save_attachment(
     use std::str::FromStr;
     use tauri_plugin_fs::FsExt;
     let core = core_of(&ctx).await?;
-    let att = core
-        .db()
-        .get_attachment(attachment_id)
-        .map_err(err)?
-        .ok_or("not found")?;
+    let att = core.live_attachment(attachment_id).map_err(err)?;
     // On Android the save dialog returns a content:// URI, which std::fs
     // cannot open; the fs plugin resolves it through the content resolver.
     // On the desktop it is an ordinary path either way.

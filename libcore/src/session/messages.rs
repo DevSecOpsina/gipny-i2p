@@ -170,14 +170,8 @@ impl SessionManager {
         let buttons_bytes = buttons.as_ref().map(bincode::serialize).transpose()?;
         let mut staged =
             crate::files::StagedAttachments::new(&self.data_dir.join(ATTACHMENTS_DIR))?;
-        let mut wire_atts = Vec::new();
         for (name, data) in attachments {
-            if !staged.can_inline(data.len()) {
-                staged.parts(&name, &data[..])?;
-            } else {
-                staged.inline(&name, &data)?;
-                wire_atts.push(WireAttachment { name, data });
-            }
+            staged.parts(&name, &data[..])?;
         }
         let offers = staged.offers();
         let gref_members: Vec<WireMember> = members
@@ -224,7 +218,7 @@ impl SessionManager {
             let mut payload = WirePayload::simple(
                 msg_id as u64,
                 body.clone(),
-                wire_atts.clone(),
+                Vec::new(),
                 sent_at,
                 expires_at.map(|end| end - sent_at),
             );

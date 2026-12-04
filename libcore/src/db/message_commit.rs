@@ -183,9 +183,15 @@ impl Db {
         payload: &WirePayload,
         attachments: &[NewAttachment],
     ) -> Result<IncomingCommit> {
+        self.commit_incoming_filtered(contact_id, payload, attachments, &[])
+    }
+
+    pub(crate) fn commit_incoming_filtered(
+        &self, contact_id: i64, payload: &WirePayload, attachments: &[NewAttachment], declined_inline: &[(String,u64)],
+    ) -> Result<IncomingCommit> {
         check_body(&payload.body)?;
         files::validate_message_files(payload)?;
-        if attachments.len() != payload.attachments.len()
+        if attachments.len() + declined_inline.len() != payload.attachments.len()
             || attachments.iter().any(|a| a.chunk_size.is_some())
         {
             return Err(DbError::State);
@@ -282,6 +288,10 @@ impl Db {
                 Self::queue_stored_receipt(tx, contact_id, id, now_ms())?;
             }
             insert_attachments(tx, id, attachments)?;
+            for (name,size) in declined_inline {
+                tx.execute("INSERT INTO file_failures(file_id,contact_id,message_id,name,size,status)
+                    VALUES(randomblob(16),?1,?2,?3,?4,'cancelled')",params![contact_id,id,name,*size as i64])?;
+            }
             for (prefix, value) in [("buttons", buttons.as_deref()), ("console", console.as_deref()),
                 ("sound", payload.notify_sound.as_ref().map(|s| s.as_bytes()))] {
                 if let Some(value) = value {
@@ -294,6 +304,12 @@ impl Db {
             let (total, peer): (i64, i64) = tx.query_row("SELECT COUNT(*),COALESCE(SUM(contact_id=?1),0) FROM file_in",
                 params![contact_id], |r| Ok((r.get(0)?,r.get(1)?)))?;
             let (mut total, mut peer) = (total as usize, peer as usize);
+            // Read in this transaction: a part cannot slip in between the offer
+            // and the decision to wait for the recipient.
+            let policy = files::policy::DownloadPolicy::from_setting(tx.query_row(
+                "SELECT v FROM settings WHERE k=?1",
+                params![files::policy::SETTING_DOWNLOAD_POLICY],
+                |r| r.get::<_, Vec<u8>>(0)).optional()?.as_deref());
             for offer in &payload.files {
                 // A file id belongs to one message. Completed/cancelled files
                 // cannot be resurrected with a new origin id.
@@ -311,6 +327,14 @@ impl Db {
                 tx.execute("INSERT INTO file_in(file_id,contact_id,message_id,name,size,sha256,chunk_size,path,key,bits,created_at)
                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)", params![offer.file_id.as_slice(),contact_id,id,offer.name,
                     offer.size as i64,offer.sha256.as_slice(),offer.chunk_size,hex(&name),cipher.key().as_slice(),Received::new(total_parts).bits(),now_ms()])?;
+                if !policy.auto(&offer.name, offer.size) {
+                    tx.execute("INSERT OR IGNORE INTO file_in_hold(file_id,contact_id) VALUES(?1,?2)",
+                        params![offer.file_id.as_slice(),contact_id])?;
+                    // Parts that raced their offer are not kept for a file nobody
+                    // asked for yet; the sender resends after the tap.
+                    tx.execute("DELETE FROM file_early WHERE contact_id=?1 AND file_id=?2",
+                        params![contact_id,offer.file_id.as_slice()])?;
+                }
                 if group.is_none() {
                     let mismatched_early: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM dm_early_files
                         WHERE contact_id=?1 AND file_id=?2 AND (author!=?3 OR origin!=?4 OR sent_at!=?5))",
@@ -467,6 +491,134 @@ mod tests {
                 "replay cannot restart a completed transfer"
             );
         }
+    }
+
+    fn held_chunk() -> WireFileChunk {
+        WireFileChunk { file_id: [4; 16], index: 0, data: b"abc".to_vec() }
+    }
+
+    #[test]
+    fn nothing_stored_takes_a_file_offer_at_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let attachment_dir = directory.path().join("attachments");
+        std::fs::create_dir(&attachment_dir).unwrap();
+        let (db, peer) = database(&directory.path().join("receiver.db"));
+        let saved = db.commit_incoming_message(peer, &incoming("plain"), &[]).unwrap();
+        assert!(!db.file_in_held(&[4; 16], peer).unwrap());
+        let update = db.apply_file_chunk(peer, &held_chunk(), None, &attachment_dir).unwrap().unwrap();
+        assert!(update.received.complete());
+        assert_eq!(db.list_attachments(saved.id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_file_the_policy_holds_receives_nothing_until_the_recipient_taps() {
+        let directory = tempfile::tempdir().unwrap();
+        let attachment_dir = directory.path().join("attachments");
+        std::fs::create_dir(&attachment_dir).unwrap();
+        let path = directory.path().join("receiver.db");
+        let (db, peer) = database(&path);
+        // `document.bin` is "other": ask always. The part that raced its offer
+        // must not be kept either.
+        db.set_download_policy(&files::policy::DownloadPolicy::default().with(files::policy::Category::Other, 0)).unwrap();
+        let chunk = held_chunk();
+        assert!(db.apply_file_chunk(peer, &chunk, None, &attachment_dir).unwrap().is_none());
+        assert_eq!(count(&db, "file_early"), 0);
+        // Simulate data staged under the previous policy, before its offer.
+        db.file_early_put(&chunk.file_id, peer, 0, &chunk.data).unwrap();
+        let saved = db.commit_incoming_message(peer, &incoming("held"), &[]).unwrap();
+        assert!(saved.inserted && !saved.pending);
+        assert!(db.file_in_held(&chunk.file_id, peer).unwrap());
+        assert_eq!(count(&db, "file_early"), 0);
+        assert!(db.apply_file_chunk(peer, &chunk, None, &attachment_dir).unwrap().is_none());
+        assert_eq!(count(&db, "file_early"), 0, "a held file stages nothing");
+        assert_eq!(std::fs::read_dir(&attachment_dir).unwrap().count(), 0);
+        assert_eq!(db.file_in(&chunk.file_id, peer).unwrap().unwrap().received, 0);
+        // The hold survives a restart, and a replayed offer does not lift it.
+        drop(db);
+        let db = Db::open_plain(&path).unwrap();
+        assert!(!db.commit_incoming_message(peer, &incoming("held"), &[]).unwrap().inserted);
+        assert!(db.file_in_held(&chunk.file_id, peer).unwrap());
+        assert_eq!(db.held_files_for_message(saved.id).unwrap().len(), 1);
+        // The tap.
+        let released = db.release_held_files(saved.id, &[4;16]).unwrap();
+        assert_eq!(released.len(), 1);
+        assert!(!db.file_in_held(&chunk.file_id, peer).unwrap());
+        let update = db.apply_file_chunk(peer, &chunk, None, &attachment_dir).unwrap().unwrap();
+        assert!(update.received.complete() && !update.broken);
+        assert_eq!(db.list_attachments(saved.id).unwrap().len(), 1);
+        assert!(db.held_files_for_message(saved.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn accepting_one_attachment_does_not_release_its_siblings_or_expired_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let (db, peer) = database(&directory.path().join("db"));
+        db.set_download_policy(&files::policy::DownloadPolicy::parse("other=0")).unwrap();
+        let mut letter = incoming("two files");
+        let mut sibling = letter.files[0].clone();
+        sibling.file_id = [5; 16];
+        letter.files.push(sibling);
+        let msg = db.commit_incoming_message(peer, &letter, &[]).unwrap().id;
+        assert!(db.files_ready_to_resume(true).unwrap().is_empty());
+        assert_eq!(db.release_held_files(msg, &[5; 16]).unwrap().len(), 1);
+        assert_eq!(db.files_ready_to_resume(false).unwrap()[0].file_id, [5; 16]);
+        assert!(db.file_in_held(&[4; 16], peer).unwrap());
+        db.with_conn(|c| { c.execute("UPDATE messages SET expires_at=1 WHERE id=?1", [msg])?; Ok(()) }).unwrap();
+        assert!(db.files_ready_to_resume(true).unwrap().is_empty());
+        assert!(db.release_held_files(msg, &[4; 16]).unwrap().is_empty());
+        assert!(db.apply_file_chunk(peer, &held_chunk(), None, directory.path()).unwrap().is_none());
+    }
+
+    #[test]
+    fn older_inline_file_is_discarded_before_storage_without_losing_its_letter() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = directory.path().join("attachments");
+        let (db, peer) = database(&directory.path().join("db"));
+        db.set_download_policy(&files::policy::DownloadPolicy::parse("other=0")).unwrap();
+        let mut letter = incoming("keep this text");
+        letter.files.clear();
+        letter.attachments.push(WireAttachment { name: "old.bin".into(), data: vec![7] });
+        let mut staged = StagedAttachments::new(&storage).unwrap();
+        staged.stage_received_inline(&db, &letter).unwrap();
+        let msg = staged.publish_incoming(&db, peer, &letter).unwrap().id;
+        assert_eq!(std::fs::read_dir(storage).unwrap().count(), 0);
+        assert!(db.list_attachments(msg).unwrap().is_empty());
+        assert_eq!(db.failed_files_for_message(msg).unwrap(), vec![("old.bin".into(), 1, "cancelled".into())]);
+        assert_eq!(count(&db, "messages"), 1);
+    }
+
+    #[test]
+    fn declining_a_held_file_drops_it_and_every_later_part() {
+        let directory = tempfile::tempdir().unwrap();
+        let attachment_dir = directory.path().join("attachments");
+        std::fs::create_dir(&attachment_dir).unwrap();
+        let (db, peer) = database(&directory.path().join("receiver.db"));
+        db.set_download_policy(&files::policy::DownloadPolicy::parse("other=2")).unwrap();
+        // 3 bytes against a 2-byte limit: ask.
+        let saved = db.commit_incoming_message(peer, &incoming("too big"), &[]).unwrap();
+        assert_eq!(db.held_files_for_message(saved.id).unwrap().len(), 1);
+        let declined = db.decline_held_files(saved.id, &[4;16]).unwrap();
+        assert_eq!(declined.len(), 1);
+        assert_eq!(db.pending_file_declines().unwrap(), vec![([4; 16], peer)]);
+        db.file_decline_sent(&[4; 16], peer).unwrap();
+        assert!(db.pending_file_declines().unwrap().is_empty());
+        assert!(db.file_in(&[4; 16], peer).unwrap().is_none());
+        assert!(!db.file_in_held(&[4; 16], peer).unwrap());
+        assert!(db.apply_file_chunk(peer, &held_chunk(), None, &attachment_dir).unwrap().is_none());
+        assert!(db.list_attachments(saved.id).unwrap().is_empty());
+        assert_eq!(db.failed_files_for_message(saved.id).unwrap().len(), 1);
+        // Replay cannot bring it back.
+        assert!(!db.commit_incoming_message(peer, &incoming("too big"), &[]).unwrap().inserted);
+        assert!(db.file_in(&[4; 16], peer).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_file_within_the_limit_is_taken_without_asking() {
+        let directory = tempfile::tempdir().unwrap();
+        let (db, peer) = database(&directory.path().join("receiver.db"));
+        db.set_download_policy(&files::policy::DownloadPolicy::parse("other=3")).unwrap();
+        db.commit_incoming_message(peer, &incoming("small enough"), &[]).unwrap();
+        assert!(!db.file_in_held(&[4; 16], peer).unwrap());
     }
 
     #[test]

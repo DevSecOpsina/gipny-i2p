@@ -114,7 +114,7 @@ impl Db {
     pub fn may_send_file_part(&self, file: &[u8; 16], recipient: i64, now: i64) -> Result<bool> {
         self.with_conn(|conn| Ok(conn.query_row("SELECT EXISTS(
             SELECT 1 FROM file_out f JOIN file_out_peer p USING(file_id) JOIN messages m ON m.id=f.message_id
-            WHERE f.file_id=?1 AND p.contact_id=?2 AND f.cancelled=0 AND p.failed=0 AND m.deleted_at IS NULL
+            WHERE f.file_id=?1 AND p.contact_id=?2 AND p.last_ack_at IS NOT NULL AND f.cancelled=0 AND p.failed=0 AND m.deleted_at IS NULL
             AND (m.expires_at IS NULL OR m.expires_at>?3)
             AND (m.delivered=1 OR m.sent_at>?4 OR (m.group_id IS NOT NULL AND NOT EXISTS(
                 SELECT 1 FROM pending_outbound WHERE msg_id=m.id AND recipient_contact_id=?2))))",
@@ -227,6 +227,9 @@ mod tests {
             db.acknowledge_group_delivery(id, a).unwrap(),
             GroupDeliveryAck::PendingRecipients
         );
+        assert!(!db.may_send_file_part(&[6; 16], a, deadline).unwrap(), "a message ACK alone cannot release bytes");
+        let ack = crate::files::Received::new(2).resume_ack([6; 16]);
+        db.acknowledge_file_parts(a, &ack, 2, &mut crate::files::Flow::default(), sent_at).unwrap();
         for after_sweep in [false, true] {
             if after_sweep {
                 assert_eq!(db.expire_outgoing_delivery(deadline).unwrap().len(), 1);

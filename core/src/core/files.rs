@@ -13,10 +13,8 @@ impl Core {
                     &attachment.name,
                     std::io::BufReader::new(std::fs::File::open(source)?),
                 )?;
-            } else if !staged.can_inline(attachment.data.len()) {
-                staged.parts(&attachment.name, attachment.data.as_slice())?;
             } else {
-                staged.inline(&attachment.name, &attachment.data)?;
+                staged.parts(&attachment.name, attachment.data.as_slice())?;
             }
         }
         Ok(staged)
@@ -54,6 +52,11 @@ impl Core {
             if fin.contact_id != contact_id {
                 continue;
             }
+            // Waiting for the recipient's tap: no progress, no early parts,
+            // and no acknowledgement that would invite the sender's parts.
+            if self.db.file_in_held(&fin.file_id, contact_id)? {
+                continue;
+            }
             let total = gipny_libcore::files::chunk_count(fin.size, fin.chunk_size);
             self.db.if_message_live(message_id, || {
                 let _ = self.events.try_send(CoreEvent::FileProgress {
@@ -77,6 +80,38 @@ impl Core {
                     .resume_ack(fin.file_id);
                 self.send_file_message(contact_id, |p| p.file_ack = Some(ack))
                     .await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Release only the selected offer. Its held state discarded any early parts.
+    pub async fn accept_incoming_files(
+        self: &Arc<Self>,
+        message_id: i64,
+        file_id: &[u8; 16],
+    ) -> Result<()> {
+        for file in self.db.release_held_files(message_id, file_id)? {
+            let total = gipny_libcore::files::chunk_count(file.size, file.chunk_size);
+            let ack = gipny_libcore::files::Received::from_bits(file.bits, total).resume_ack(file.file_id);
+            self.send_file_message(file.contact_id, |p| p.file_ack = Some(ack)).await;
+        }
+        Ok(())
+    }
+
+    /// Drop this offer and report the refusal to its sender.
+    pub async fn decline_incoming_files(
+        self: &Arc<Self>,
+        message_id: i64,
+        file_id: &[u8; 16],
+    ) -> Result<()> {
+        for f in self.db.decline_held_files(message_id, file_id)? {
+            self.db
+                .cleanup_deleted_files(&self.data_dir.join(ATTACHMENTS_DIR))?;
+            // No `FileFailed`: the recipient chose this, and the interface
+            // would answer it with a failure toast.
+            if self.send_file_message(f.contact_id, |p| p.file_cancel = Some(f.file_id)).await {
+                self.db.file_decline_sent(&f.file_id, f.contact_id)?;
             }
         }
         Ok(())
@@ -393,6 +428,37 @@ impl Core {
         Ok(())
     }
 
+    /// The attachment, unless its message was deleted or has expired: its
+    /// preview, download and listing disappear with the message, even before
+    /// the periodic cleanup has unlinked the encrypted bytes.
+    pub fn live_attachment(&self, attachment_id: i64) -> Result<Attachment> {
+        let attachment = self
+            .db
+            .get_attachment(attachment_id)?
+            .ok_or(CoreError::NotFound)?;
+        let message = self
+            .db
+            .get_message(attachment.message_id)?
+            .ok_or(CoreError::NotFound)?;
+        if message.deleted_at.is_some() || message.expires_at.is_some_and(|end| end <= now_ms()) {
+            return Err(CoreError::NotFound);
+        }
+        Ok(attachment)
+    }
+
+    /// Forget the local copy of chosen files, keeping their messages' text and
+    /// any other file. See `Db::remove_attachment_content`.
+    pub fn remove_attachment_content(
+        &self,
+        attachment_ids: &[i64],
+    ) -> Result<gipny_libcore::db::RemovedAttachments> {
+        Ok(self.db.remove_attachment_content(
+            attachment_ids,
+            now_ms(),
+            &self.data_dir.join(ATTACHMENTS_DIR),
+        )?)
+    }
+
     pub fn read_attachment(&self, att: &Attachment) -> Result<Vec<u8>> {
         let key = to_arr32(att.key.clone())?;
         let full = self.data_dir.join(ATTACHMENTS_DIR).join(&att.path);
@@ -430,17 +496,26 @@ impl Core {
     pub fn files_progress(
         &self,
         message_id: i64,
-    ) -> Result<Vec<(String, u64, u32, u32, bool, String)>> {
+    ) -> Result<Vec<(String, u64, u32, u32, bool, String, Option<String>)>> {
         use gipny_libcore::files;
         let mut out = Vec::new();
         for f in self.db.files_in_for_message(message_id)? {
+            // "held": waiting for the recipient's tap (download policy).
+            let status = if !self.db.can_receive_files(f.contact_id)? {
+                "waiting"
+            } else if self.db.file_in_held(&f.file_id, f.contact_id)? {
+                "held"
+            } else {
+                "receiving"
+            };
             out.push((
                 f.name,
                 f.size,
                 f.received,
                 files::chunk_count(f.size, f.chunk_size),
                 true,
-                "receiving".into(),
+                status.into(),
+                Some(crate::hex(&f.file_id)),
             ));
         }
         for f in self.db.files_out_for_message(message_id)? {
@@ -454,6 +529,8 @@ impl Core {
                 "failed"
             } else if done >= total {
                 "complete"
+            } else if peers.iter().filter(|p| p.acked < total).all(|p| p.last_ack_at.is_none()) {
+                "waiting"
             } else {
                 "sending"
             };
@@ -464,10 +541,11 @@ impl Core {
                 total,
                 false,
                 status.into(),
+                None,
             ));
         }
         for (name, size, status) in self.db.failed_files_for_message(message_id)? {
-            out.push((name, size, 0, 1, true, status));
+            out.push((name, size, 0, 1, true, status, None));
         }
         Ok(out)
     }

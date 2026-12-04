@@ -396,23 +396,13 @@ impl Core {
         };
         let mut staged =
             gipny_libcore::files::StagedAttachments::new(&self.data_dir.join(ATTACHMENTS_DIR))?;
-        let mut wire_atts = Vec::new();
         for attachment in attachments {
             match &attachment.from {
                 Some(source) => staged.parts(
                     &attachment.name,
                     std::io::BufReader::new(std::fs::File::open(source)?),
                 )?,
-                None if !staged.can_inline(attachment.data.len()) => {
-                    staged.parts(&attachment.name, &attachment.data[..])?
-                }
-                None => {
-                    staged.inline(&attachment.name, &attachment.data)?;
-                    wire_atts.push(WireAttachment {
-                        name: attachment.name,
-                        data: attachment.data,
-                    });
-                }
+                None => staged.parts(&attachment.name, &attachment.data[..])?,
             }
         }
         let offers = staged.offers();
@@ -455,7 +445,7 @@ impl Core {
             let mut payload = WirePayload::simple(
                 msg_id as u64,
                 body.clone(),
-                wire_atts.clone(),
+                Vec::new(),
                 sent_at,
                 expires_at.map(|end| end - sent_at),
             );

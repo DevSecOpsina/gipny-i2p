@@ -260,6 +260,11 @@ impl Db {
                 name TEXT NOT NULL, size INTEGER NOT NULL, status TEXT NOT NULL,
                 PRIMARY KEY(file_id,contact_id)
             );
+            CREATE TABLE IF NOT EXISTS pending_file_declines (
+                file_id BLOB NOT NULL, contact_id INTEGER NOT NULL,
+                PRIMARY KEY(file_id,contact_id),
+                FOREIGN KEY(file_id,contact_id) REFERENCES file_failures(file_id,contact_id) ON DELETE CASCADE
+            );
             CREATE INDEX IF NOT EXISTS idx_dm_tombstone_message ON dm_tombstones(message_id);
             CREATE TRIGGER IF NOT EXISTS tr_dm_number AFTER INSERT ON messages
                 WHEN NEW.contact_id IS NOT NULL AND NEW.group_id IS NULL
@@ -536,6 +541,12 @@ impl Db {
                     params![contact_id,reference.author.as_slice(),reference.origin as i64,reference.sent_at],|r|r.get(0))?;
                 if deleted { return Ok(None); }
             }
+            let expired:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM messages m
+                WHERE (m.deleted_at IS NOT NULL OR m.expires_at<=?3) AND m.id IN (
+                    SELECT message_id FROM file_in WHERE file_id=?1 AND contact_id=?2 UNION
+                    SELECT message_id FROM file_completed WHERE file_id=?1 AND contact_id=?2))",
+                params![chunk.file_id.as_slice(),contact_id,now_ms()],|r|r.get(0))?;
+            if expired {return Ok(None);}
             let fin=tx.query_row("SELECT file_id,contact_id,message_id,name,size,sha256,chunk_size,path,key,bits,received,created_at
                 FROM file_in WHERE file_id=?1 AND contact_id=?2 AND EXISTS(
                     SELECT 1 FROM messages WHERE id=file_in.message_id AND deleted_at IS NULL)",
@@ -552,6 +563,10 @@ impl Db {
                     return Ok(Some(DmFileUpdate {message_id,attachment_id:Some(attachment_id),total,
                         received:crate::files::Received::completed(total),fresh:false,broken:false}));
                 }
+                let settings: Option<Vec<u8>> = tx.query_row("SELECT v FROM settings WHERE k=?1",
+                    [crate::files::policy::SETTING_DOWNLOAD_POLICY], |r|r.get(0)).optional()?;
+                let policy = crate::files::policy::DownloadPolicy::from_setting(settings.as_deref());
+                if policy != crate::files::policy::DownloadPolicy::default() { return Ok(None); }
                 let staged:u32=tx.query_row("SELECT COUNT(*) FROM file_early WHERE contact_id=?1",params![contact_id],|r|r.get(0))?;
                 if staged>=64 || chunk.index>=crate::files::MAX_PARTS {return Ok(None);}
                 if chunk.data.len() <= crate::files::CHUNK_SIZE as usize {
@@ -567,6 +582,11 @@ impl Db {
             if let Some(reference)=reference {
                 if dm_reference_conn(tx,fin.message_id)? != *reference {return Err(DbError::State);}
             }
+            // Waiting for the recipient's tap: nothing is written, nothing is
+            // acknowledged, and the part is not staged either.
+            let held:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM file_in_hold WHERE file_id=?1 AND contact_id=?2)",
+                params![chunk.file_id.as_slice(),contact_id],|r|r.get(0))?;
+            if held {return Ok(None);}
             let total=crate::files::chunk_count(fin.size,fin.chunk_size);
             let mut received=crate::files::Received::from_bits(fin.bits.clone(),total);
             let path=attachment_dir.join(&fin.path);

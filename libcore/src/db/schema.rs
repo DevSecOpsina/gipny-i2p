@@ -389,6 +389,19 @@ impl Db {
                 created_at INTEGER NOT NULL,
                 PRIMARY KEY (file_id, contact_id)
             );
+            -- Incoming files waiting for the recipient's tap (download policy):
+            -- no part is written or acknowledged until the row is released.
+            -- Rows that predate the table were never held.
+            CREATE TABLE IF NOT EXISTS file_in_hold (
+                file_id BLOB NOT NULL,
+                contact_id INTEGER NOT NULL,
+                PRIMARY KEY (file_id, contact_id)
+            );
+            CREATE TRIGGER IF NOT EXISTS tr_file_in_hold_del
+                AFTER DELETE ON file_in
+                BEGIN
+                    DELETE FROM file_in_hold WHERE file_id = OLD.file_id AND contact_id = OLD.contact_id;
+                END;
             -- Parts that came before their offer.
             CREATE TABLE IF NOT EXISTS file_early (
                 file_id BLOB NOT NULL,

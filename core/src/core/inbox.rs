@@ -347,9 +347,7 @@ impl Core {
         }
         gipny_libcore::files::validate_message_files(&payload)?;
         let mut staged = gipny_libcore::files::StagedAttachments::new(&self.data_dir.join(ATTACHMENTS_DIR))?;
-        for attachment in &payload.attachments {
-            staged.inline(&attachment.name, &attachment.data)?;
-        }
+        staged.stage_received_inline(&self.db, &payload)?;
         let committed = staged.publish_incoming(&self.db, contact_id, &payload)?;
         // Acceptance may race the hint/network awaits above. Only an accepted
         // contact can start bytes or receive an acknowledgement.
@@ -589,9 +587,7 @@ impl Core {
         }
         gipny_libcore::files::validate_message_files(&payload)?;
         let mut staged = gipny_libcore::files::StagedAttachments::new(&self.data_dir.join(ATTACHMENTS_DIR))?;
-        for attachment in &payload.attachments {
-            staged.inline(&attachment.name, &attachment.data)?;
-        }
+        staged.stage_received_inline(&self.db, &payload)?;
         let committed = staged.publish_incoming(&self.db, contact_id, &payload)?;
         if committed.deleted || committed.pending { return Ok(()); }
         let mid = committed.id;

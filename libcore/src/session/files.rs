@@ -112,54 +112,34 @@ impl SessionManager {
         self.file_metrics.snapshot()
     }
 
-    /// Just started: tell everyone sending us a file what we hold of it, so
-    /// what was in flight when we stopped goes again at once instead of at
-    /// its timeout. Tried every 10 s for five minutes, until each went.
+    /// Reannounce accepted offers after startup and while waiting for the first part.
     pub(super) fn spawn_resume_acks(self: Arc<Self>) {
         let this = self.clone();
         self.spawn_task(async move {
-            let Ok(files) = this.db.files_in_stale(i64::MAX) else {
-                return;
-            };
-            let mut left: Vec<_> = files.into_iter().collect();
-            for _ in 0..30 {
-                if left.is_empty() {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_secs(10)).await;
-                let mut still = Vec::new();
-                for fin in left {
-                    if !this.db.can_receive_files(fin.contact_id).unwrap_or(false) {
-                        continue;
-                    }
-                    let Some(fin) = this.db.file_in(&fin.file_id, fin.contact_id).ok().flatten()
-                    else {
-                        continue;
-                    };
-                    let total = crate::files::chunk_count(fin.size as u64, fin.chunk_size);
-                    let ack = crate::files::Received::from_bits(fin.bits.clone(), total)
-                        .resume_ack(fin.file_id);
-                    if this
-                        .send_file_message(fin.contact_id, |p| p.file_ack = Some(ack))
-                        .await
-                    {
-                        crate::debug_trace!(
-                            "[files] told contact {} we are back, holding {} of {} parts",
-                            fin.contact_id,
-                            fin.received,
-                            total
-                        );
-                    } else {
-                        still.push(fin);
+            let mut first = true;
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            loop {
+                if let Ok(declines) = this.db.pending_file_declines() {
+                    for (file_id, contact_id) in declines {
+                        if this.send_file_message(contact_id, |p| p.file_cancel = Some(file_id)).await {
+                            let _ = this.db.file_decline_sent(&file_id, contact_id);
+                        }
                     }
                 }
-                left = still;
+                if let Ok(files) = this.db.files_ready_to_resume(first) {
+                    for fin in files {
+                        let total = crate::files::chunk_count(fin.size, fin.chunk_size);
+                        let ack = crate::files::Received::from_bits(fin.bits, total).resume_ack(fin.file_id);
+                        this.send_file_message(fin.contact_id, |p| p.file_ack = Some(ack)).await;
+                    }
+                    first = false;
+                }
+                tokio::time::sleep(Duration::from_secs(60)).await;
             }
         });
     }
 
-    /// Seal outgoing attachments: small ones whole (they ride inside the
-    /// letter), larger ones in parts. Publish only after every file is ready.
+    /// Stage every file behind an offer so the recipient can decide before any bytes are sent.
     pub(super) fn store_outgoing(
         &self,
         attachments: &[(String, Vec<u8>)],
@@ -167,11 +147,7 @@ impl SessionManager {
         let mut staged =
             crate::files::StagedAttachments::new(&self.data_dir.join(ATTACHMENTS_DIR))?;
         for (name, data) in attachments {
-            if !staged.can_inline(data.len()) {
-                staged.parts(name, data.as_slice())?;
-            } else {
-                staged.inline(name, data)?;
-            }
+            staged.parts(name, data.as_slice())?;
         }
         Ok(staged)
     }
@@ -208,6 +184,11 @@ impl SessionManager {
             if fin.contact_id != contact_id {
                 continue;
             }
+            // Waiting for the recipient's tap: no progress, no early parts,
+            // and no acknowledgement that would invite the sender's parts.
+            if self.db.file_in_held(&fin.file_id, contact_id)? {
+                continue;
+            }
             let total = crate::files::chunk_count(fin.size, fin.chunk_size);
             self.db.if_message_live(message_id, || {
                 let _ = self.events.try_send(SessionEvent::FileProgress {
@@ -231,6 +212,38 @@ impl SessionManager {
                     crate::files::Received::from_bits(current.bits, total).resume_ack(fin.file_id);
                 self.send_file_message(contact_id, |p| p.file_ack = Some(ack))
                     .await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Release only the selected offer. Its held state discarded any early parts.
+    pub async fn accept_incoming_files(
+        self: &Arc<Self>,
+        message_id: i64,
+        file_id: &[u8; 16],
+    ) -> Result<()> {
+        for file in self.db.release_held_files(message_id, file_id)? {
+            let total = crate::files::chunk_count(file.size, file.chunk_size);
+            let ack = crate::files::Received::from_bits(file.bits, total).resume_ack(file.file_id);
+            self.send_file_message(file.contact_id, |p| p.file_ack = Some(ack)).await;
+        }
+        Ok(())
+    }
+
+    /// Drop this offer and report the refusal to its sender.
+    pub async fn decline_incoming_files(
+        self: &Arc<Self>,
+        message_id: i64,
+        file_id: &[u8; 16],
+    ) -> Result<()> {
+        for f in self.db.decline_held_files(message_id, file_id)? {
+            self.db
+                .cleanup_deleted_files(&self.data_dir.join(ATTACHMENTS_DIR))?;
+            // No `FileFailed`: the recipient chose this, and the interface
+            // would answer it with a failure toast.
+            if self.send_file_message(f.contact_id, |p| p.file_cancel = Some(f.file_id)).await {
+                self.db.file_decline_sent(&f.file_id, f.contact_id)?;
             }
         }
         Ok(())
@@ -587,6 +600,8 @@ mod tests {
             &[peer],
         )
         .unwrap();
+        let ready = crate::files::Received::new(2).resume_ack(file);
+        db.acknowledge_file_parts(peer, &ready, 2, &mut crate::files::Flow::default(), 999).unwrap();
         (file, peer, message)
     }
 

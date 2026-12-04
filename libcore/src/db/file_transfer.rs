@@ -22,7 +22,10 @@ impl Db {
 
     pub fn cancel_incoming_file(&self, file_id: &[u8; 16], contact_id: i64) -> Result<Option<i64>> {
         let _files = self.file_mutations.lock().map_err(|_| DbError::State)?;
-        self.with_tx(|tx| {
+        self.with_tx(|tx| Self::cancel_incoming_locked(tx, file_id, contact_id))
+    }
+
+    fn cancel_incoming_locked(tx: &Transaction<'_>, file_id: &[u8;16], contact_id: i64) -> Result<Option<i64>> {
             let message:Option<i64>=tx.query_row("SELECT message_id FROM file_in WHERE file_id=?1 AND contact_id=?2",
                 params![file_id.as_slice(),contact_id],|r|r.get(0)).optional()?;
             if message.is_some() {
@@ -35,7 +38,6 @@ impl Db {
                 tx.execute("DELETE FROM file_in WHERE file_id=?1 AND contact_id=?2",params![file_id.as_slice(),contact_id])?;
             }
             Ok(message)
-        })
     }
 
     /// Always edit the latest row while holding the DB transaction. Callers
@@ -69,7 +71,7 @@ impl Db {
         heard: Option<i64>,
     ) -> Result<Option<FileBatch>> {
         self.mutate_file_peer(file_id, contact_id, |peer| {
-            if peer.failed || peer.acked >= total {
+            if peer.failed || peer.acked >= total || peer.last_ack_at.is_none() {
                 return FileBatch::default();
             }
             let mut sending = Sending {
@@ -79,7 +81,7 @@ impl Db {
             };
             if let Some(sent) = peer.last_sent_at {
                 let alive = heard.is_some_and(|at| at > sent);
-                if peer.last_ack_at.is_none() && alive && now - sent > 24 * 3600 * 1000 {
+                if peer.last_ack_at.is_some_and(|at| at <= sent) && alive && now - sent > 24 * 3600 * 1000 {
                     peer.failed = true;
                     flow.forget(*file_id);
                     return FileBatch {
@@ -270,6 +272,9 @@ mod tests {
         )
         .unwrap();
         let mut flow = Flow::default();
+        assert!(db.reserve_file_batch(&file, peer, 4, &mut flow, 998, None).unwrap().unwrap().due.is_empty());
+        let ready = crate::files::Received::new(4).resume_ack(file);
+        db.acknowledge_file_parts(peer, &ready, 4, &mut flow, 999).unwrap();
         let batch = db
             .reserve_file_batch(&file, peer, 4, &mut flow, 1000, None)
             .unwrap()
@@ -390,10 +395,12 @@ impl Db {
             "SELECT p.file_id, p.contact_id, p.next, p.acked, p.resend, p.last_sent_at, p.last_ack_at, p.failed
              FROM file_out_peer p JOIN file_out f ON f.file_id = p.file_id
              JOIN attachments a ON a.id = f.attachment_id
+             JOIN messages m ON m.id=f.message_id
              WHERE p.contact_id = ?1 AND p.failed = 0 AND f.cancelled = 0
-               AND p.acked < ((a.size + a.chunk_size - 1) / a.chunk_size)
+               AND p.last_ack_at IS NOT NULL AND m.deleted_at IS NULL AND (m.expires_at IS NULL OR m.expires_at>?2)
+               AND p.acked < MAX(1, (a.size + a.chunk_size - 1) / a.chunk_size)
              ORDER BY f.created_at")?
-            .query_map(params![contact_id], Self::map_file_peer)?.collect_rows())
+            .query_map(params![contact_id,now_ms()], Self::map_file_peer)?.collect_rows())
     }
 
     pub fn file_peer(&self, file_id: &[u8; 16], contact_id: i64) -> Result<Option<FilePeer>> {
@@ -482,6 +489,91 @@ impl Db {
             .query_map(params![message_id], Self::map_file_in)?.collect_rows())
     }
 
+    /// The recipient's download rule; nothing stored takes every offer at once.
+    pub fn download_policy(&self) -> Result<crate::files::policy::DownloadPolicy> {
+        Ok(crate::files::policy::DownloadPolicy::from_setting(
+            self.get_setting(crate::files::policy::SETTING_DOWNLOAD_POLICY)?
+                .as_deref(),
+        ))
+    }
+
+    /// Applies to offers that arrive afterwards; files already waiting or
+    /// moving keep the decision they were given.
+    pub fn set_download_policy(&self, policy: &crate::files::policy::DownloadPolicy) -> Result<()> {
+        self.set_setting(
+            crate::files::policy::SETTING_DOWNLOAD_POLICY,
+            policy.encode().as_bytes(),
+        )
+    }
+
+    /// Whether this incoming file waits for the recipient's tap.
+    pub fn file_in_held(&self, file_id: &[u8; 16], contact_id: i64) -> Result<bool> {
+        self.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM file_in_hold WHERE file_id = ?1 AND contact_id = ?2)",
+                params![file_id.as_slice(), contact_id],
+                |r| r.get(0),
+            )?)
+        })
+    }
+
+    fn held_in_tx(tx: &Transaction<'_>, message_id: i64, file_id: Option<&[u8;16]>) -> Result<Vec<FileIn>> {
+        tx.prepare_cached(
+            "SELECT f.file_id, f.contact_id, f.message_id, f.name, f.size, f.sha256, f.chunk_size, f.path, f.key, f.bits, f.received, f.created_at
+             FROM file_in f JOIN file_in_hold h ON h.file_id=f.file_id AND h.contact_id=f.contact_id
+             JOIN messages m ON m.id=f.message_id JOIN contacts c ON c.id=f.contact_id
+             WHERE c.trust!=2 AND c.request_state!=1 AND f.message_id=?1 AND (?2 IS NULL OR f.file_id=?2) AND m.deleted_at IS NULL
+             AND (m.expires_at IS NULL OR m.expires_at>?3)")?
+            .query_map(params![message_id,file_id.map(|id|id.as_slice()),now_ms()], Self::map_file_in)?.collect_rows()
+    }
+
+    #[cfg(test)]
+    pub fn held_files_for_message(&self, message_id: i64) -> Result<Vec<FileIn>> {
+        self.with_tx(|tx| Self::held_in_tx(tx, message_id, None))
+    }
+
+    pub fn release_held_files(&self, message_id: i64, file_id: &[u8;16]) -> Result<Vec<FileIn>> {
+        let _files = self.file_mutations.lock().map_err(|_| DbError::State)?;
+        self.with_tx(|tx| {
+            let held = Self::held_in_tx(tx, message_id, Some(file_id))?;
+            for f in &held {
+                tx.execute("DELETE FROM file_in_hold WHERE file_id=?1 AND contact_id=?2",
+                    params![f.file_id.as_slice(), f.contact_id])?;
+            }
+            Ok(held)
+        })
+    }
+
+    pub fn decline_held_files(&self, message_id: i64, file_id: &[u8;16]) -> Result<Vec<FileIn>> {
+        let _files = self.file_mutations.lock().map_err(|_| DbError::State)?;
+        self.with_tx(|tx| {
+            let held = Self::held_in_tx(tx, message_id, Some(file_id))?;
+            for file in &held {
+                Self::cancel_incoming_locked(tx, &file.file_id, file.contact_id)?;
+                tx.execute("INSERT OR IGNORE INTO pending_file_declines(file_id,contact_id) VALUES(?1,?2)",
+                    params![file.file_id.as_slice(), file.contact_id])?;
+            }
+            Ok(held)
+        })
+    }
+
+    pub fn pending_file_declines(&self) -> Result<Vec<([u8; 16], i64)>> {
+        self.with_conn(|c| c.prepare_cached(
+            "SELECT d.file_id,d.contact_id FROM pending_file_declines d
+             JOIN file_failures f USING(file_id,contact_id) JOIN messages m ON m.id=f.message_id
+             JOIN contacts c ON c.id=d.contact_id WHERE c.trust!=2 AND c.request_state!=1
+             AND m.deleted_at IS NULL AND (m.expires_at IS NULL OR m.expires_at>?1)")?
+            .query_map([now_ms()], |row| Ok((blob16(row.get(0)?)?,row.get(1)?)))?.collect_rows())
+    }
+
+    pub fn file_decline_sent(&self, file_id: &[u8; 16], contact_id: i64) -> Result<()> {
+        self.with_conn(|c| {
+            c.execute("DELETE FROM pending_file_declines WHERE file_id=?1 AND contact_id=?2",
+                params![file_id.as_slice(), contact_id])?;
+            Ok(())
+        })
+    }
+
     pub fn file_in_save(
         &self,
         file_id: &[u8; 16],
@@ -523,6 +615,17 @@ impl Db {
             )?;
             Ok(())
         })
+    }
+
+    /// Live, accepted incoming offers. On startup also resume partial transfers.
+    pub fn files_ready_to_resume(&self, include_partial: bool) -> Result<Vec<FileIn>> {
+        self.with_conn(|c| c.prepare_cached(
+            "SELECT f.file_id,f.contact_id,f.message_id,f.name,f.size,f.sha256,f.chunk_size,f.path,f.key,f.bits,f.received,f.created_at
+             FROM file_in f JOIN messages m ON m.id=f.message_id JOIN contacts c ON c.id=f.contact_id
+             WHERE c.trust!=2 AND c.request_state!=1 AND m.deleted_at IS NULL
+               AND (m.expires_at IS NULL OR m.expires_at>?1) AND (?2 OR f.received=0)
+               AND NOT EXISTS (SELECT 1 FROM file_in_hold h WHERE h.file_id=f.file_id AND h.contact_id=f.contact_id)")?
+            .query_map(params![now_ms(),include_partial], Self::map_file_in)?.collect_rows())
     }
 
     /// Transfers begun before `older_than` and never finished.
@@ -596,6 +699,9 @@ mod file_tests {
         assert_eq!(offers[0].attachment.chunk_size, Some(300));
         assert_eq!(offers[0].sha256, [7; 32]);
 
+        assert!(db.file_peers_for(bob).unwrap().is_empty());
+        let ack = crate::files::Received::new(4).resume_ack(fid);
+        db.acknowledge_file_parts(bob, &ack, 4, &mut Flow::default(), now_ms()).unwrap();
         let mut peer = db
             .file_peers_for(bob)
             .unwrap()

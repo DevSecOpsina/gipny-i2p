@@ -139,6 +139,40 @@ XChaCha20-Poly1305 связывает часть с идентификаторо
 ссылке скачивания не сообщает Service Worker окно-источник. Ошибка после начала
 скачивания показывается в приложении.
 
+### Файлы чата и хранилище
+
+Окно «Медиа и файлы» в чате показывает доступные вложения с именем, размером,
+отправителем, датой и кнопкой «Показать в чате»: она открывает исходное
+сообщение, в том числе вне загруженной части ленты. Список можно упорядочить
+по дате или по размеру. Нативное ядро и браузер отвечают одинаково, через
+`list_media_contact` и `list_media_group` (необязательный `bySize`).
+
+Файл исчезает из списка, как только его сообщение удалено или срок его жизни
+истёк, ещё до фонового удаления шифротекста. Предпросмотр, `load_attachment` и
+`save_attachment` для такого сообщения возвращают «не найдено». Открытое окно
+перечитывает список при изменении сообщений и снимает плитку по таймеру
+`expires_at`, отзывая blob-адрес превью.
+
+«Настройки → Хранилище» (`chat_storage`) показывает суммарный размер и число
+файлов каждого чата, крупные чаты первыми. Чат открывается в режиме выбора с
+сортировкой по размеру. Кнопка «Удалить локальные копии» (`remove_attachments`,
+до 500 файлов за вызов) удаляет только содержимое выбранных вложений: текст
+сообщения, ответы, закрепления и остальные файлы того же сообщения остаются.
+
+* Файл, который ещё отправляется или принимается, пропускается и учитывается
+  в ответе (`skipped`); сначала его нужно отменить.
+* В нативной базе удаление выполняется одной транзакцией под тем же замком
+  файловых изменений, что и удаление сообщений; шифротекст попадает в
+  `deleted_file_cleanup` и удаляется после фиксации, а сбой остаётся в очереди
+  до повторной очистки. В браузере обе копии снимка профиля заменяются, затем
+  удаляется OPFS-файл.
+* Идентификатор принятого файла отправителя остаётся заблокированным
+  (`dm_deleted_files` и закрытые передачи браузера): запоздавшая часть или
+  повторное предложение не вернут удалённый файл.
+* Размеры в списке — длина открытого файла; шифротекст немного больше, а
+  незавершённые входящие файлы в итог не входят. Это не обещание физического
+  стирания флеш-памяти и не отзыв копий у собеседника.
+
 ### Ограниченные selective ACK
 
 Нативный `files/received.rs` и browser `files/transfers.ts` обозначают
@@ -196,9 +230,7 @@ user's setting. Native in-memory cleaning has its own 512 MiB limit.
 Messages allow 16 files. Native clients also bound unfinished incoming offers to
 64 per profile and 16 per contact. A file offer is committed with its message,
 including file-only contact requests; multipart bytes and content receipts wait
-for acceptance. Browser behavior follows the same rule. Native inline attachments
-share a 1 MiB letter budget; excess small files use the multipart path automatically.
-This is separate from the 2 GiB file limit.
+for acceptance. Browser behavior follows the same rule. New sends offer files of every size before transferring their content. Each recipient applies their per-type size limit and sends a file receipt automatically or after tapping Download on that file. A message receipt acknowledges only the offer. Older clients may still put small files in their initial letter; a blocked legacy attachment is discarded before storage and its name and size remain in the message.
 
 Core, SessionManager and the browser share file offers, chunks and receipts.
 Normal chunks contain 192 KiB. Text/offer delivery is distinct from completed
@@ -273,6 +305,24 @@ serve the attachment. The random single-use URL, valid while the requesting
 window is open, is the protection: a download navigation does not identify its
 window to the Service Worker. Errors after the download starts are reported in
 the app.
+
+Chat files and storage: the "Media and files" window lists available
+attachments with name, size, sender, date and a "Show in chat" jump to the
+source message, sortable by date or size. The native core and the browser
+answer the same `list_media_contact` / `list_media_group` commands. A file
+leaves the list, preview and download as soon as its message is deleted or has
+expired, before the background cleanup unlinks the ciphertext; an open window
+re-reads the list and drops the tile at `expires_at`, revoking its preview URL.
+Settings → Storage (`chat_storage`) totals the files of each chat, largest
+first, and opens a chat for picking. "Delete local copies" (`remove_attachments`,
+up to 500 per call) removes only the chosen attachments' content: message text,
+replies, pins and the message's other files stay. A file still being sent or
+received is skipped and counted. Natively the removal is one transaction under
+the file-mutation lock, ciphertext goes through `deleted_file_cleanup`; the
+browser rewrites both profile slots before removing the OPFS file. The sender's
+file id stays blocked, so a late part or repeated offer cannot restore it.
+Sizes are plaintext lengths, incomplete incoming files are not counted, and
+nothing here promises physical erasure or recalls the contact's copy.
 
 Local node tests in `ui/tests/browser.test.mjs` cover no replay of stored
 ciphertext, timeout/`resumed` retransmission, per-recipient windows, silent

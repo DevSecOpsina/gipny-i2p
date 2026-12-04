@@ -366,6 +366,7 @@ macro_rules! message_cols { () => { "id, contact_id, group_id, sender_sign_pk, d
 macro_rules! message_cols_m { () => { "m.id, m.contact_id, m.group_id, m.sender_sign_pk, m.direction, m.body, m.sent_at, m.sent, m.delivered, m.read, m.expires_at, m.last_attempt_at, m.send_attempts, m.reply_to, m.dm_seq, m.deleted_at, m.delivery_expired_at" }; }
 
 mod attachments;
+pub use attachments::{ChatStorage, MediaRow, RemovedAttachments};
 mod backup;
 mod contacts;
 mod dedup;

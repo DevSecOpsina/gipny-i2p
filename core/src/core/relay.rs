@@ -22,48 +22,29 @@ pub(super) fn terminal_addresses(contact: &gipny_libcore::db::Contact) -> Vec<&s
 }
 
 impl Core {
-    /// Just started: tell everyone sending us a file what we hold of it, so
-    /// what was in flight when we stopped goes again at once instead of at
-    /// its timeout. Tried every 10 s for five minutes, until each went.
+    /// Reannounce accepted offers after startup and while waiting for the first part.
     pub(super) fn spawn_resume_acks(self: Arc<Self>) {
         let this = self.clone();
         let handle = tokio::spawn(async move {
-            let Ok(files) = this.db.files_in_stale(i64::MAX) else {
-                return;
-            };
-            let mut left: Vec<_> = files.into_iter().collect();
-            for _ in 0..30 {
-                if left.is_empty() {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_secs(10)).await;
-                let mut still = Vec::new();
-                for fin in left {
-                    if !this.db.can_receive_files(fin.contact_id).unwrap_or(false) {
-                        continue;
-                    }
-                    let Some(fin) = this.db.file_in(&fin.file_id, fin.contact_id).ok().flatten()
-                    else {
-                        continue;
-                    };
-                    let total = gipny_libcore::files::chunk_count(fin.size as u64, fin.chunk_size);
-                    let ack = gipny_libcore::files::Received::from_bits(fin.bits.clone(), total)
-                        .resume_ack(fin.file_id);
-                    if this
-                        .send_file_message(fin.contact_id, |p| p.file_ack = Some(ack))
-                        .await
-                    {
-                        gipny_libcore::debug_trace!(
-                            "[files] told contact {} we are back, holding {} of {} parts",
-                            fin.contact_id,
-                            fin.received,
-                            total
-                        );
-                    } else {
-                        still.push(fin);
+            let mut first = true;
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            loop {
+                if let Ok(declines) = this.db.pending_file_declines() {
+                    for (file_id, contact_id) in declines {
+                        if this.send_file_message(contact_id, |p| p.file_cancel = Some(file_id)).await {
+                            let _ = this.db.file_decline_sent(&file_id, contact_id);
+                        }
                     }
                 }
-                left = still;
+                if let Ok(files) = this.db.files_ready_to_resume(first) {
+                    for fin in files {
+                        let total = gipny_libcore::files::chunk_count(fin.size, fin.chunk_size);
+                        let ack = gipny_libcore::files::Received::from_bits(fin.bits, total).resume_ack(fin.file_id);
+                        this.send_file_message(fin.contact_id, |p| p.file_ack = Some(ack)).await;
+                    }
+                    first = false;
+                }
+                tokio::time::sleep(Duration::from_secs(60)).await;
             }
         });
         self.track(handle);

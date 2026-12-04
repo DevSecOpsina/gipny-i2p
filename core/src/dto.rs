@@ -267,6 +267,54 @@ pub(crate) struct MediaItemDto {
     pub(crate) name: String,
     pub(crate) size: i64,
     pub(crate) sent_at: i64,
+    pub(crate) outgoing: bool,
+    pub(crate) sender_sign_pk: Option<String>,
+    pub(crate) expires_at: Option<i64>,
+}
+
+impl From<gipny_libcore::db::MediaRow> for MediaItemDto {
+    fn from(row: gipny_libcore::db::MediaRow) -> Self {
+        Self {
+            spoiler: row.spoiler,
+            id: row.attachment.id,
+            message_id: row.attachment.message_id,
+            name: row.attachment.name,
+            size: row.attachment.size,
+            sent_at: row.sent_at,
+            outgoing: row.outgoing,
+            sender_sign_pk: row.sender_sign_pk.as_deref().map(hex),
+            expires_at: row.expires_at,
+        }
+    }
+}
+
+/// Space the available files of one chat take: a direct chat has
+/// `contact_id`, a group has `group_id`.
+#[derive(Serialize)]
+pub(crate) struct ChatStorageDto {
+    pub(crate) contact_id: Option<i64>,
+    pub(crate) group_id: Option<String>,
+    pub(crate) files: i64,
+    pub(crate) bytes: i64,
+}
+
+impl From<gipny_libcore::db::ChatStorage> for ChatStorageDto {
+    fn from(row: gipny_libcore::db::ChatStorage) -> Self {
+        Self {
+            contact_id: row.contact_id,
+            group_id: row.group_id.as_deref().map(hex),
+            files: row.files,
+            bytes: row.bytes,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct RemovedAttachmentsDto {
+    pub(crate) removed: u32,
+    pub(crate) skipped: u32,
+    pub(crate) freed: i64,
+    pub(crate) message_ids: Vec<i64>,
 }
 
 #[derive(Serialize)]
@@ -280,6 +328,8 @@ pub(crate) struct SearchHitDto {
 
 #[derive(serde::Serialize)]
 pub(crate) struct FileProgressDto {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) file_id: Option<String>,
     pub(crate) name: String,
     pub(crate) size: u64,
     pub(crate) done: u32,

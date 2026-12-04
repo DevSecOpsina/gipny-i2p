@@ -132,6 +132,10 @@ pub fn run() {
             commands::network::list_unreachable_contacts,
             commands::files::get_attachment_privacy,
             commands::files::set_attachment_privacy,
+            commands::files::get_attachment_download_policy,
+            commands::files::set_attachment_download_policy,
+            commands::files::accept_incoming_files,
+            commands::files::decline_incoming_files,
             commands::updates::update_configured,
             lifecycle::get_router_settings,
             lifecycle::set_router_settings,
@@ -234,6 +238,8 @@ pub fn run() {
             platform::notify_os,
             platform::notify_probe,
             platform::update_tray_badge,
+            commands::files::chat_storage,
+            commands::files::remove_attachments,
         ]);
 
     let builder = builder

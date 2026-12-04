@@ -1,4 +1,4 @@
-//! Files too large for one letter: cut into parts, sent one letter each on
+//! Accepted files are cut into parts, sent one letter each on
 //! the ratchet session, put back together on the other side.
 //! Plan: docs/plans/2026-09-24-chunked-files.md.
 //!
@@ -21,10 +21,11 @@ use crate::session::{WireFileAck, WireFileOffer, WirePayload};
 
 pub mod lanes;
 pub mod metrics;
+pub mod policy;
 mod received;
 pub use received::Received;
 
-/// Attachments up to this size still ride inside their letter.
+/// Small picked files can be sanitized in memory before staging an offer.
 pub const INLINE_MAX: usize = 128 * 1024;
 pub const INLINE_MESSAGE_MAX: usize = 1024 * 1024;
 /// Plaintext bytes per part: with the letter around it and the ratchet on
@@ -85,6 +86,7 @@ pub struct StagedAttachments {
     directory: PathBuf,
     paths: Vec<PathBuf>,
     attachments: Vec<NewGroupAttachment>,
+    declined_inline: Vec<(String,u64)>,
     published: bool,
     failed: bool,
 }
@@ -92,7 +94,7 @@ pub struct StagedAttachments {
 impl StagedAttachments {
     pub fn new(directory: &Path) -> io::Result<Self> {
         std::fs::create_dir_all(directory)?;
-        Ok(Self { directory: directory.to_path_buf(), paths: Vec::new(), attachments: Vec::new(), published: false, failed: false })
+        Ok(Self { directory: directory.to_path_buf(), paths: Vec::new(), attachments: Vec::new(), declined_inline: Vec::new(), published: false, failed: false })
     }
 
     fn new_file(&mut self) -> io::Result<(File, String)> {
@@ -163,10 +165,20 @@ impl StagedAttachments {
         }).collect()
     }
 
-    /// Excess small attachments use the same streamed path as large files so
-    /// the combined inline letter remains readable by every client.
-    pub fn can_inline(&self, size: usize) -> bool {
-        size <= INLINE_MAX && self.inline_bytes().saturating_add(size) <= INLINE_MESSAGE_MAX
+    /// Older senders put bytes in the initial letter. A blocked inline file
+    /// cannot be requested separately; retain its name and size only.
+    pub fn stage_received_inline(&mut self, db: &Db, payload: &WirePayload) -> crate::db::Result<()> {
+        if payload.attachments.is_empty() { return Ok(()); }
+        let policy = db.download_policy()?;
+        for file in &payload.attachments {
+            let size = file.data.len() as u64;
+            if policy.auto(&file.name, size) {
+                self.inline(&file.name, &file.data)?;
+            } else {
+                self.declined_inline.push((file.name.clone(),size));
+            }
+        }
+        Ok(())
     }
 
     fn inline_bytes(&self) -> usize {
@@ -194,7 +206,7 @@ impl StagedAttachments {
         if self.failed || self.attachments.iter().any(|a| a.file_offer.is_some()) { return Err(crate::db::DbError::State); }
         self.sync_directory()?;
         let mut attachments: Vec<_> = self.attachments.iter().map(|a| a.attachment.clone()).collect();
-        let result = db.commit_incoming_message(contact_id, payload, &attachments);
+        let result = db.commit_incoming_filtered(contact_id, payload, &attachments, &self.declined_inline);
         for attachment in &mut attachments { attachment.key.zeroize(); }
         let result = result?;
         // Duplicate/tombstone races must discard this attempt's disk staging.

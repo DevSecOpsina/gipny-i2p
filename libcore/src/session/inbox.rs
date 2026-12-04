@@ -435,9 +435,7 @@ impl SessionManager {
                 crate::files::validate_message_files(&payload)?;
                 let mut staged =
                     crate::files::StagedAttachments::new(&self.data_dir.join(ATTACHMENTS_DIR))?;
-                for attachment in &payload.attachments {
-                    staged.inline(&attachment.name, &attachment.data)?;
-                }
+                staged.stage_received_inline(&self.db, &payload)?;
                 let committed = staged.publish_incoming(&self.db, contact_id, &payload)?;
                 if !committed.pending && !committed.deleted {
                     self.activate_message_files(contact_id, committed.id)
@@ -701,9 +699,7 @@ impl SessionManager {
         crate::files::validate_message_files(&payload)?;
         let mut staged =
             crate::files::StagedAttachments::new(&self.data_dir.join(ATTACHMENTS_DIR))?;
-        for attachment in &payload.attachments {
-            staged.inline(&attachment.name, &attachment.data)?;
-        }
+        staged.stage_received_inline(&self.db, &payload)?;
         let committed = staged.publish_incoming(&self.db, contact_id, &payload)?;
         if committed.deleted || committed.pending {
             return Ok(());
