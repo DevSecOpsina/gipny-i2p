@@ -1,5 +1,5 @@
 //! Personal records belong to the currently unlocked encrypted profile.
-use crate::{base64_decode, base64_encode, core_of, err, parse_group_id, AppCtx};
+use crate::{base64_decode, base64_encode, err, parse_group_id, AppCtx};
 use gipny_libcore::db::{Db, PersonalItem, PERSONAL_FILE_LIMIT};
 use tauri::State;
 
@@ -8,11 +8,14 @@ async fn with_profile<T>(
     profile: &str,
     action: impl FnOnce(&Db) -> Result<T, String>,
 ) -> Result<T, String> {
-    let _operation = ctx.begin_profile_operation()?;
+    // Keep the active core fixed while checking its owner and applying the
+    // operation. Vault locking can wait here instead of failing its try-lock.
+    let slot = ctx.core.lock().await;
+    let core = slot.as_ref().ok_or("locked")?;
     if ctx.profile.lock().await.as_deref() != Some(profile) {
         return Err("profile changed".into());
     }
-    action(core_of(ctx).await?.db())
+    action(core.db())
 }
 
 #[tauri::command]

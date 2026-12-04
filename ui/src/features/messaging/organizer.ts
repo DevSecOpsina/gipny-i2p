@@ -2,7 +2,7 @@ import { save } from '@tauri-apps/plugin-dialog';
 import { Api, invoke, isTauri } from '../../app/api';
 import type { App } from '../../app/app';
 import { errorText } from '../../app/error-text';
-import type { ChatTarget, Store } from '../../app/state';
+import { sameTarget, type ChatTarget, type Store } from '../../app/state';
 import { h, humanSize } from '../../app/view';
 import { getLocale, t } from '../localization/i18n';
 import { previewText } from './rich-message';
@@ -28,6 +28,8 @@ async function openReference(store: Store, profile: string | null, section: Sect
   if (!entry?.messageId || !active(store,profile)) return false;
   const target: ChatTarget | null = entry.groupId ? {kind:'group',id:entry.groupId} : entry.contactId ? {kind:'contact',id:entry.contactId} : null;
   if (!target) return false;
+  if (!sameTarget(store.selectedChat.get(),target)) await store.selectChat(target);
+  if (!active(store,profile) || !sameTarget(store.selectedChat.get(),target)) return false;
   if (section === 'reminder') await invoke('remove_personal_item',{profile,id});
   if (!active(store,profile)) return false;
   store.requestScrollTo(target,entry.messageId);
