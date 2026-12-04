@@ -10,6 +10,10 @@ on:
       - 'Cargo.toml'
       - 'core/icons/**'
       - 'scripts/prepare-browser-config.py'
+      - 'scripts/*-browser-netdb.sh'
+      - 'scripts/fresh-i2p-certs.sh'
+      - 'i2p-embed/**'
+      - 'third_party/i2pd'
       - '.github/workflows/pages.yml'
   push:
     branches: [main]
@@ -21,7 +25,13 @@ on:
       - 'Cargo.toml'
       - 'core/icons/**'
       - 'scripts/prepare-browser-config.py'
+      - 'scripts/*-browser-netdb.sh'
+      - 'scripts/fresh-i2p-certs.sh'
+      - 'i2p-embed/**'
+      - 'third_party/i2pd'
       - '.github/workflows/pages.yml'
+  schedule:
+    - cron: '17 */6 * * *'
   workflow_dispatch:
   workflow_run:
     workflows: [release]
@@ -39,9 +49,19 @@ jobs:
   build:
     name: Validate and build static site
     if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    outputs:
+      renew_schedule: ${{ steps.calendar.outputs.renew }}
+    permissions:
+      contents: read
+      pages: read
     steps:
+      - name: Check whether the schedule is due for renewal
+        if: github.event_name == 'schedule'
+        id: calendar
+        run: echo "renew=$(date -u +%d%H)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
+        id: source
         with:
           # A release completion refreshes trusted main, never the triggering
           # run's checkout or executable artifacts.
@@ -49,6 +69,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
       - name: Validate translations, paths and content policy
         run: node --test --test-isolation=none site/tests/site.test.mjs
       - name: Read published stable releases for direct downloads
@@ -74,20 +96,75 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack
-      - name: Build the WASM browser messenger under the project app path
+      - name: Test signed manifest and bootstrap verification
+        run: cargo test --locked --manifest-path browser-router/Cargo.toml --lib
+      - name: Cache the generated browser WASM package
+        uses: actions/cache@v6
+        id: wasm
+        with:
+          path: browser-router/pkg
+          key: pages-wasm-${{ runner.os }}-${{ steps.source.outputs.commit }}
+      - name: Build the browser WASM package
+        if: steps.wasm.outputs.cache-hit != 'true'
+        working-directory: browser-router
+        run: wasm-pack build --target web --release --locked
+      - name: Build the browser messenger under the project app path
         env:
           VITE_BASE: /gipny-i2p/app/
         run: |
-          cd browser-router
-          wasm-pack build --target web --release --locked
-          cd ..
           npm ci --prefix ui
           npm run build:browser --prefix ui
           npm test --prefix ui
           mkdir -p _site/app
           cp -R ui/browser-dist/. _site/app/
-      - name: Add operator-supplied public browser network configuration
+      - name: Read the Pages base URL
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        id: pages
+        uses: actions/configure-pages@v6
+      - name: Check whether snapshot signing is configured
+        id: key
         env:
+          GIPNY_SNAPSHOT_SIGNING_KEY: ${{ secrets.GIPNY_SNAPSHOT_SIGNING_KEY }}
+        run: |
+          # Without the signing secret the site still deploys (offline storage only); with it, any
+          # failure to collect or sign stops the deployment so the previous snapshot stays live.
+          if [ -n "$GIPNY_SNAPSHOT_SIGNING_KEY" ]; then
+            echo present=true >> "$GITHUB_OUTPUT"
+          else
+            echo present=false >> "$GITHUB_OUTPUT"
+            echo '::warning::GIPNY_SNAPSHOT_SIGNING_KEY is not set: publishing without a network snapshot.'
+          fi
+      - name: Fetch verified reseed certificates
+        if: steps.pages.outcome == 'success' && steps.key.outputs.present == 'true'
+        run: scripts/fresh-i2p-certs.sh "$RUNNER_TEMP/i2p-certs"
+      - name: Cache native netDb tools with their embedded certificates
+        if: steps.pages.outcome == 'success' && steps.key.outputs.present == 'true'
+        uses: actions/cache@v6
+        id: tools
+        with:
+          path: |
+            browser-router/target/release/collect-netdb
+            browser-router/target/release/prepare-netdb
+          key: pages-netdb-${{ runner.os }}-${{ steps.source.outputs.commit }}-${{ env.GIPNY_RESEED_SOURCE_SHA }}
+      - name: Build pinned netDb tools
+        if: steps.pages.outcome == 'success' && steps.key.outputs.present == 'true'
+        env:
+          GIPNY_NETDB_TOOLS_CACHED: ${{ steps.tools.outputs.cache-hit }}
+        run: scripts/build-browser-netdb.sh
+      - name: Collect fresh RouterInfos
+        if: steps.pages.outcome == 'success' && steps.key.outputs.present == 'true'
+        run: scripts/collect-browser-netdb.sh "$RUNNER_TEMP/netdb-source"
+      - name: Pack and sign at least 16 usable RouterInfos
+        if: steps.pages.outcome == 'success' && steps.key.outputs.present == 'true'
+        env:
+          GIPNY_SNAPSHOT_SIGNING_KEY: ${{ secrets.GIPNY_SNAPSHOT_SIGNING_KEY }}
+        run: |
+          browser-router/target/release/prepare-netdb "$GIPNY_NETDB_SOURCE" "$RUNNER_TEMP/candidates.tsv" \
+            2048 --publish _site/app/snapshots
+          jq '{created, records, sha256, key}' _site/app/snapshots/latest.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Add public browser network configuration
+        env:
+          GIPNY_PAGES_BASE_URL: ${{ steps.key.outputs.present == 'true' && steps.pages.outputs.base_url || '' }}
           GIPNY_BROWSER_CONFIG_JSON: ${{ vars.GIPNY_BROWSER_CONFIG_JSON }}
         run: python3 scripts/prepare-browser-config.py _site/app/browser-config.json
       - name: Check phone and desktop layouts in Chrome
@@ -102,6 +179,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       - uses: actions/upload-pages-artifact@v5
+        if: steps.pages.outcome == 'success'
         with:
           path: _site
           retention-days: 3
@@ -109,7 +187,7 @@ jobs:
   deploy:
     name: Deploy reviewed main to GitHub Pages
     needs: build
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -125,3 +203,15 @@ jobs:
       - name: Deploy static artifact
         id: deployment
         uses: actions/deploy-pages@v5
+
+  keepalive:
+    needs: build
+    if: always() && github.event_name == 'schedule' && needs.build.outputs.renew_schedule == '0100'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Renew the Pages workflow monthly
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/enable"
