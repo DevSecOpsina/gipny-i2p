@@ -1,0 +1,22 @@
+Browser Tor client sources
+
+ethereum/tor-js 9d503b41e8cc40ad1617d3656cc15d50ff0524f5 and voltrevo/arti ba45ceb903dbf7050ca1e2809de4231062c37a1c are available under MIT or Apache-2.0. The phone enables Arti's bridge client and onion-service client and supplies its browser stream transport.
+
+The wire encapsulation in scripts/tor/encapsulation is from Tor Project Snowflake v2.15.4. The build checks it against the pinned source archive. Snowflake-LICENSE contains its BSD license. The Go runtime and wasm_exec.js come from Go 1.26.8 under Go-LICENSE. DEPENDENCIES indexes the pinned components and their notices by content hash.
+
+https://github.com/ethereum/tor-js
+https://github.com/voltrevo/arti
+https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/snowflake
+
+Gipny stages the i2phone browser carrier under tor/. THIRD_PARTY_LICENSES
+lists the dependency versions, licence identifiers and references to the
+original notices in licenses/. These include MIT and Apache-2.0 components,
+BSD-3-Clause (Snowflake), ISC (ring), and MPL-2.0 (option-ext 0.2.0).
+These licences are compatible with distribution of Gipny under GPL-3.0-only.
+
+Snowflake
+Copyright (c) 2016, Serene Han, Arlo Breault
+Copyright (c) 2019-2020, The Tor Project, Inc
+
+Go runtime and wasm_exec.js
+Copyright 2009 The Go Authors.

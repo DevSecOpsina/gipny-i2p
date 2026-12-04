@@ -4,7 +4,7 @@ import { optionalCache, whileActive } from './config-cache';
 const CACHE = 'gipny-public-network-v1';
 const LIMIT = 65536;
 type WebRtcPeer = { ntcp2_address: string; signaling_url: string };
-export type Carrier = 'wss' | 'raw' | 'webrtc' | 'webrtc-direct';
+export type Carrier = 'wss' | 'raw' | 'tor' | 'webrtc' | 'webrtc-direct';
 export type CarrierConfig = {
   snapshot_url: string;
   snapshot_sha256: string;
@@ -39,7 +39,7 @@ function directPeers(value: unknown): WebRtcPeer[] {
 }
 
 function isCarrier(value: unknown): value is Carrier {
-  return value === 'wss' || value === 'webrtc' || value === 'raw' || value === 'webrtc-direct';
+  return value === 'wss' || value === 'webrtc' || value === 'raw' || value === 'tor' || value === 'webrtc-direct';
 }
 
 function carrierOrder(raw: Record<string, unknown>): Carrier[] {
@@ -65,7 +65,7 @@ export function configuredCarriers(config: RouterConfig): CarrierConfig[] {
   const snapshot = { snapshot_url: config.snapshot_url, snapshot_sha256: config.snapshot_sha256 };
   const carriers: CarrierConfig[] = [];
   for (const transport of order) {
-    if (transport === 'raw') carriers.push({ ...snapshot, transport });
+    if (transport === 'raw' || transport === 'tor') carriers.push({ ...snapshot, transport });
     else if (transport === 'webrtc-direct') {
       if (config.webrtc_peers) carriers.push({ ...snapshot, transport, webrtc_peers: config.webrtc_peers });
     } else if (transport === 'webrtc' || transport === 'wss') {

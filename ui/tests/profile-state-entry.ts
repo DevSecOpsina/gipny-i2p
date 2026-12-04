@@ -5,3 +5,4 @@ export { BrowserEngine } from '../../browser-router/pkg/gipny_browser_router.js'
 export { newState } from '../src/browser-core/profiles/model';
 export { viewOnceParts, ViewOnceParts } from '../src/browser-core/messaging/view-once';
 export { BrowserRelay } from '../src/browser-core/networking/relay';
+export { createTorClient } from '../src/browser-core/networking/tor/client';

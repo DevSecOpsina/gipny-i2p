@@ -606,7 +606,7 @@ impl futures::io::AsyncWrite for BrowserTcpStream {
 struct SocketGuard {
     ws: TransportSocket,
     _open: Closure<dyn FnMut(Event)>,
-    _message: Closure<dyn FnMut(MessageEvent)>,
+    _message: Closure<dyn FnMut(MessageEvent) -> bool>,
     _error: Closure<dyn FnMut(Event)>,
     _close: Closure<dyn FnMut(CloseEvent)>,
     terminal: Arc<Terminal>,
@@ -621,6 +621,25 @@ impl Drop for SocketGuard {
         let _ = self.ws.close();
         self.terminal.finish(false);
     }
+}
+
+/// A pull-based socket keeps its frame in JS while the receiver is full.
+fn enqueue_frame(
+    tx: &mut mpsc::Sender<Vec<u8>>,
+    kind: SocketKind,
+    payload: &js_sys::Uint8Array,
+) -> Result<bool, ()> {
+    if payload.length() == 0 {
+        return Ok(true);
+    }
+    if matches!(kind, SocketKind::Raw)
+        && tx
+            .poll_ready(&mut Context::from_waker(futures::task::noop_waker_ref()))
+            .is_pending()
+    {
+        return Ok(false);
+    }
+    tx.try_send(payload.to_vec()).map(|()| true).map_err(|_| ())
 }
 
 async fn run_socket(
@@ -668,7 +687,6 @@ async fn run_socket(
         Closure::new(move |event: MessageEvent| {
             let data = event.data();
             // Reject text and oversize messages before copying into Rust.
-            // A saturated bounded queue closes the stream instead of growing.
             let payload = data.dyn_ref::<js_sys::ArrayBuffer>().and_then(|array| {
                 let bytes = js_sys::Uint8Array::new(array);
                 if wss_framing {
@@ -682,13 +700,14 @@ async fn run_socket(
                 }
             });
             if let Some(payload) = payload {
-                if payload.length() == 0 || tx.borrow_mut().try_send(payload.to_vec()).is_ok() {
-                    return;
+                if let Ok(accepted) = enqueue_frame(&mut tx.borrow_mut(), kind, &payload) {
+                    return accepted;
                 }
             }
             state.finish(true);
             tx.borrow_mut().close_channel();
             let _ = ws.close();
+            true
         })
     };
     let error = {
@@ -809,6 +828,21 @@ async fn run_socket(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_arch = "wasm32")]
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    async fn full_raw_queue_retries_after_drain_but_closed_queue_fails() {
+        let (mut tx, mut rx) = mpsc::channel(0);
+        let frame = js_sys::Uint8Array::from(&[42u8][..]);
+        assert_eq!(enqueue_frame(&mut tx, SocketKind::Raw, &frame), Ok(true));
+        assert_eq!(enqueue_frame(&mut tx, SocketKind::Raw, &frame), Ok(false));
+        assert!(enqueue_frame(&mut tx, SocketKind::Ws, &frame).is_err());
+        assert!(enqueue_frame(&mut tx, SocketKind::Rtc, &frame).is_err());
+        assert_eq!(rx.next().await, Some(vec![42]));
+        assert_eq!(enqueue_frame(&mut tx, SocketKind::Raw, &frame), Ok(true));
+        drop(rx);
+        assert!(enqueue_frame(&mut tx, SocketKind::Raw, &frame).is_err());
+    }
 
     #[test]
     fn direct_rtc_dials_only_the_matching_routerinfo_address() {

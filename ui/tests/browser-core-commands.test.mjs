@@ -19,11 +19,11 @@ await build({ configFile: false, logLevel: 'silent', plugins: [{ name: 'test-was
   resolveId(id) { if (id.endsWith('/pkg/gipny_browser_router.js')) return '\0test-wasm'; },
   load(id) { if (id === '\0test-wasm') return exports; },
 }], build: { outDir: dir, lib: { entry: 'tests/profile-state-entry.ts', formats: ['es'], fileName: () => 'entry.mjs' } } });
-const { BrowserBackend, newState } = await import(pathToFileURL(join(dir, 'entry.mjs')));
+const { BrowserBackend, createTorClient, newState } = await import(pathToFileURL(join(dir, 'entry.mjs')));
 after(() => rm(dir, { recursive: true, force: true }));
 
-function setup(emit = () => {}) {
-  const backend = new BrowserBackend(emit);
+function setup(emit = () => {}, startTor) {
+  const backend = new BrowserBackend(emit, startTor);
   const state = newState('example');
   const peer = { id: 1, name: 'peer', sign_pk: '11'.repeat(32), dh_pk: '22'.repeat(32),
     i2p_address: 'a'.repeat(52) + '.b32.i2p', request: 'none', trust: 1 };
@@ -79,6 +79,111 @@ test('retry_network starts the relay and releases queued work only on the ready 
   assert.deepEqual(scheduled, [network]);
   assert.deepEqual(backend.state, profile);
   assert.deepEqual(statuses, [['webrtc', 'trying'], ['webrtc', 'failed'], ['wss', 'trying'], ['wss', 'up']]);
+});
+
+function torSetup(order, load) {
+  const statuses = [];
+  const result = setup((event, status) => {
+    if (event === 'boot_status' && status.stage === 'carrier') statuses.push([status.detail, status.state]);
+  }, () => createTorClient(load));
+  const { backend } = result;
+  backend.configure({ snapshot_url: 'https://example.org/latest.json', snapshot_sha256: '', transports: order }, false);
+  backend.prewarm.start = async () => {};
+  backend.schedule = () => {};
+  backend.warmPeerRelays = async () => {};
+  backend.engine.close = backend.engine.free = backend.storage.close = () => {};
+  return { ...result, statuses };
+}
+
+test('raw failure starts Tor once, and lock closes a working Tor socket', async t => {
+  const gate = Promise.withResolvers(), booting = Promise.withResolvers();
+  let direct = 0, freed = 0, stopped = 0;
+  Object.defineProperty(globalThis, 'TCPSocket', { configurable: true, value: class { constructor() { direct++; } } });
+  t.after(() => { delete globalThis.TCPSocket; });
+  const { backend, rpc, statuses } = torSetup(['raw', 'tor'], async () => ({
+    ready() { booting.resolve(); return gate.promise; }, close() { stopped++; },
+    openPublic(host, port) {
+      assert.deepEqual([host, port], ['8.8.8.8', 2345]);
+      return { read: () => new Promise(() => {}), free() { freed++; } };
+    },
+  }));
+  let socket;
+  backend.engine.start_network = async json => {
+    if (JSON.parse(json).transport === 'raw') throw Error('no peer');
+    socket = backend.openRawSocket('8.8.8.8:2345');
+    await new Promise(resolve => { socket.onopen = resolve; });
+    return { close() {}, free() {}, accept: () => new Promise(() => {}) };
+  };
+  const started = backend.startNetwork(backend.generation);
+  await booting.promise;
+  assert.deepEqual(statuses, [['raw', 'trying'], ['raw', 'failed'], ['tor', 'trying']]);
+  assert.throws(() => backend.openRawSocket('8.8.8.8:2345'), /unavailable/);
+  gate.resolve();
+  await started;
+  assert.deepEqual(statuses.at(-1), ['tor', 'up']);
+  assert.equal(backend.hosted.state, 'ready');
+  await rpc('vault_lock');
+  assert.equal(socket.readyState, 3);
+  assert.deepEqual([freed, stopped, direct], [1, 1, 0]);
+  assert.throws(() => backend.openRawSocket('8.8.8.8:2345'), /unavailable/);
+});
+
+test('lock interrupts a pending Tor bootstrap without waiting for the SDK or switching routes', async () => {
+  const booting = Promise.withResolvers(), late = Promise.withResolvers();
+  let stopped = 0;
+  const { backend, rpc, statuses } = torSetup(['tor', 'raw'], async signal => {
+    booting.resolve(signal);
+    return late.promise;
+  });
+  let starts = 0;
+  backend.engine.start_network = () => { starts++; throw Error('Unexpected router start'); };
+  const started = backend.startNetwork(backend.generation);
+  const signal = await booting.promise;
+  await rpc('vault_lock');
+  await started;
+  assert.equal(signal.aborted, true);
+  late.resolve({ ready: assert.fail, close() { stopped++; } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stopped, 1);
+  assert.equal(starts, 0);
+  assert.deepEqual(statuses, [['tor', 'trying']]);
+  assert.throws(() => backend.openRawSocket('8.8.8.8:2345'), /unavailable/);
+});
+
+test('unavailable Tor assets leave the backend offline with a fixed failure label', async () => {
+  const { backend, statuses, rpc } = torSetup(['tor'], async () => {
+    throw Error('Failed to import https://example.invalid/tor/module?token=private');
+  });
+  let starts = 0;
+  backend.engine.start_network = () => { starts++; throw Error('Unexpected router start'); };
+  await backend.startNetwork(backend.generation);
+  assert.equal(starts, 0);
+  assert.deepEqual(backend.hosted, { state: 'failed', reason: 'Tor carrier unavailable' });
+  assert.deepEqual(statuses, [['tor', 'trying'], ['tor', 'failed']]);
+  assert.throws(() => backend.openRawSocket('8.8.8.8:2345'), /unavailable/);
+  await rpc('vault_lock');
+});
+
+test('failed Tor startup releases all streams before the next configured carrier starts', async t => {
+  let stopped = false, freed = false;
+  Object.defineProperty(globalThis, 'TCPSocket', { configurable: true, value: class {} });
+  t.after(() => { delete globalThis.TCPSocket; });
+  const { backend, rpc, statuses } = torSetup(['tor', 'raw'], async () => ({
+    ready() {}, close() { stopped = true; },
+    openPublic() { return { read: () => new Promise(() => {}), free() { freed = true; } }; },
+  }));
+  backend.engine.start_network = async json => {
+    if (JSON.parse(json).transport === 'tor') {
+      const socket = backend.openRawSocket('8.8.8.8:2345');
+      await new Promise(resolve => { socket.onopen = resolve; });
+      throw Error('router timed out');
+    }
+    assert.ok(stopped && freed);
+    return { close() {}, free() {}, accept: () => new Promise(() => {}) };
+  };
+  await backend.startNetwork(backend.generation);
+  assert.deepEqual(statuses, [['tor', 'trying'], ['tor', 'failed'], ['raw', 'trying'], ['raw', 'up']]);
+  await rpc('vault_lock');
 });
 
 test('private notes use local profile storage and never enter a contact or outbox', async () => {

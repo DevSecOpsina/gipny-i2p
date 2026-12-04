@@ -108,9 +108,9 @@ fn validate_config(config_json: &str) -> Result<NetworkConfig, String> {
         }
         ("webrtc-direct", None) => return Err("missing WebRTC peers".into()),
         (_, Some(_)) => return Err("WebRTC peers require WebRTC transport".into()),
-        ("raw", None) => {
+        ("raw" | "tor", None) => {
             if cfg.forwarder_url.is_some() || cfg.capability.is_some() {
-                return Err("raw transport must not configure a forwarder or capability".into());
+                return Err("unexpected forwarder or capability for socket transport".into());
             }
             BrowserTransport::Raw
         }
@@ -1053,19 +1053,26 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
-    fn raw_transport_accepts_snapshot_only_and_rejects_forwarder() {
+    fn socket_transports_accept_snapshot_only_and_reject_forwarder() {
         let sha = "9c3d1e7baf399c4fbd4dee36fe5825a48dfe392492a4419e9a82eba2dd03ebbf";
         let snap = "https://seeds.example/snapshot.tar.gz";
-        let raw = validate_config(&format!(
-            r#"{{"snapshot_url":"{snap}","snapshot_sha256":"{sha}","transport":"raw"}}"#
-        ));
-        assert!(raw.is_ok(), "raw config rejected: {:?}", raw.err());
-
-        let with_forwarder = validate_config(&format!(
-            r#"{{"snapshot_url":"{snap}","snapshot_sha256":"{sha}","transport":"raw","forwarder_url":"wss://bridge.example/stream","capability":"{}"}}"#,
-            "A".repeat(43)
-        ));
-        assert!(with_forwarder.is_err());
+        for name in ["raw", "tor"] {
+            let mut config = serde_json::json!({
+                "snapshot_url": snap, "snapshot_sha256": sha, "transport": name
+            });
+            assert!(matches!(
+                validate_config(&config.to_string()).unwrap().transport,
+                BrowserTransport::Raw
+            ));
+            for (field, value) in [
+                ("forwarder_url", "wss://bridge.example/stream".to_string()),
+                ("capability", "A".repeat(43)),
+            ] {
+                config[field] = value.into();
+                assert!(validate_config(&config.to_string()).is_err());
+                config.as_object_mut().unwrap().remove(field);
+            }
+        }
 
         let wss = validate_config(&format!(
             r#"{{"snapshot_url":"{snap}","snapshot_sha256":"{sha}","forwarder_url":"wss://bridge.example/stream","capability":"{}","transport":"wss"}}"#,

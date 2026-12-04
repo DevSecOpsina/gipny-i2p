@@ -17,7 +17,7 @@ def validate(value):
     ordered = 'transports' in value
     order = value['transports'] if ordered else [value.get('transport', 'wss')]
     if (ordered and 'transport' in value or not isinstance(order, list) or not order
-            or any(name not in ('wss', 'webrtc', 'webrtc-direct', 'raw') for name in order)
+            or any(name not in ('wss', 'webrtc', 'webrtc-direct', 'raw', 'tor') for name in order)
             or len(order) != len(set(order))):
         raise ValueError('unsupported or duplicate browser transport')
     if 'webrtc_peers' in value and 'webrtc-direct' not in order:

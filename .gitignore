@@ -4,6 +4,7 @@ target/
 node_modules/
 ui/dist/
 ui/browser-dist/
+ui/public/tor/
 ui/.vite/
 
 release-artifacts/

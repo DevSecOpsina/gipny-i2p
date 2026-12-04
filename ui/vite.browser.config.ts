@@ -36,7 +36,7 @@ export default defineConfig(({ command }) => ({
       for (const [fileName, source] of generated) this.emitFile({ type: 'asset', fileName, source });
       const publicFiles = ['theme-init.js', 'avatars.webp', 'notify.wav', 'sounds/success.wav'];
       const files = [...new Set([...Object.keys(bundle), ...generated.keys(), ...publicFiles])]
-        .filter(name => !name.endsWith('.map') && name !== 'browser-config.json').sort();
+        .filter(name => !name.endsWith('.map') && name !== 'browser-config.json' && !name.startsWith('tor/')).sort();
       if (!files.some(name => name.endsWith('.wasm')) || !files.some(name => /worker.*\.js$/.test(name))) throw new Error('Offline shell is missing the emitted WASM worker assets');
       const digest = createHash('sha256');
       const downloadWorker = readFileSync(new URL('./src/features/files/browser-download-sw.js', import.meta.url), 'utf8');

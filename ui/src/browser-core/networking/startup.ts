@@ -6,6 +6,7 @@ export function availableCarriers(config: RouterConfig, rtcAvailable: boolean): 
   const raw = typeof (globalThis as { TCPSocket?: unknown }).TCPSocket === 'function';
   return configuredCarriers(config).filter(({ transport }) => {
     if (transport === 'raw') return raw;
+    if (transport === 'tor') return true;
     if (transport === 'wss') return typeof WebSocket === 'function';
     return rtcAvailable;
   });

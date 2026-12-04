@@ -6,7 +6,10 @@ import { isValidI2pAddress } from '../features/contacts/contact-card';
 import { ProfileStorage, listProfiles, removeProfile, profileName } from './profiles/storage';
 import { publicIdentity } from './profiles/public-identity';
 import { exportBackup, importBackup } from './profiles/backup';
-import type { RouterConfig } from './networking/config';
+import type { CarrierConfig, RouterConfig } from './networking/config';
+import { WorkerRawSocket } from './networking/raw-sockets';
+import { createTorClient } from './networking/tor/client';
+import { createTorSockets } from './networking/tor/sockets';
 import { BrowserRelay } from './networking/relay';
 import { availableCarriers, PublicPrewarm, startCarriers, StartupTimings } from './networking/startup';
 import { acknowledgeBrowserDeletion, deletionEvent, forgetRequestObligations, queuePeerReport, queueDeletionControls, receiveDeletionControl } from './messaging/deletion';
@@ -107,6 +110,8 @@ export class BrowserBackend {
   private hosted: RelayInfo['hosted'] = { state: 'off' };
   private networkConfig: RouterConfig | null = null;
   private rtcAvailable = false;
+  private rawSocket: ((endpoint: string) => WorkerRawSocket) | null = null;
+  private tor: ReturnType<typeof createTorSockets> | null = null;
   private relayProbes = { attempted: 0, completed: 0, failed: 0 };
   private relayAnswered = false;
   private verificationRetry = new Map<string, number>();
@@ -114,7 +119,7 @@ export class BrowserBackend {
   private prewarm = new PublicPrewarm((url, digest) => new PublicBootstrap(url, digest));
   private startup = new StartupTimings();
   private wasmMs: number | null = null;
-  constructor(private emit: EventSink) {
+  constructor(private emit: EventSink, private startTor = createTorClient) {
     this.log.info('worker_init', 'browser core worker created');
   }
 
@@ -360,6 +365,7 @@ export class BrowserBackend {
     this.retryTimer = null;
     this.sweepTimer = null;
     this.relay?.close(); this.relay = null;
+    this.closeCarrier();
     this.network?.close(); this.network?.free(); this.network = null;
     this.engine?.close(); this.engine?.free(); this.engine = null;
     this.files?.close(); this.files = null; this.verifyingFiles.clear();
@@ -436,6 +442,42 @@ export class BrowserBackend {
     }
   }
 
+  openRawSocket(endpoint: string): WorkerRawSocket {
+    if (!this.rawSocket) throw new Error('Socket carrier unavailable');
+    return this.rawSocket(endpoint);
+  }
+  private closeCarrier(): void {
+    this.rawSocket = null;
+    this.tor?.close();
+    this.tor = null;
+  }
+  private async startCarrier(engine: BrowserEngine, carrier: CarrierConfig, current: () => boolean): Promise<BrowserNetwork> {
+    this.closeCarrier();
+    try {
+      if (carrier.transport === 'tor') {
+        this.boot('router', 'active', 'tor-bootstrapping');
+        const tor = this.tor = createTorSockets(this.startTor());
+        await tor.ready;
+        if (!current()) throw new Error('Browser startup cancelled');
+        this.rawSocket = tor.socket;
+      } else if (carrier.transport === 'raw') {
+        this.rawSocket = endpoint => new WorkerRawSocket(endpoint);
+      }
+      return await engine.start_network(JSON.stringify(carrier), (raw: string) => {
+        if (!current()) return;
+        try {
+          const status = JSON.parse(raw) as BootStatus;
+          if (status.state === 'done') this.startup.mark(`${status.stage}_reported_done`);
+          this.boot(status.stage, status.state, status.detail);
+        } catch { /* Reject malformed progress, never invent readiness. */ }
+      });
+    } catch (error) {
+      if (current()) this.closeCarrier();
+      if (carrier.transport === 'tor') throw new Error('Tor carrier unavailable');
+      throw error;
+    }
+  }
+
   private async startNetwork(attempt: number): Promise<void> {
     const engine = this.engine!;
     this.relayAnswered = false;
@@ -450,14 +492,7 @@ export class BrowserBackend {
       if (!active()) return;
       this.startup.mark('public_bootstrap_finished');
       const network = await startCarriers(carriers, active, (carrier, current) =>
-        engine.start_network(JSON.stringify(carrier), (raw: string) => {
-          if (!current()) return;
-          try {
-            const status = JSON.parse(raw) as BootStatus;
-            if (status.state === 'done') this.startup.mark(`${status.stage}_reported_done`);
-            this.boot(status.stage, status.state, status.detail);
-          } catch { /* Reject malformed progress, never invent readiness. */ }
-        }), status => {
+        this.startCarrier(engine, carrier, current), status => {
           this.emit('boot_status', status);
           this.log.debug('boot:carrier', `${status.detail} ${status.state}`);
         });
@@ -556,6 +591,7 @@ export class BrowserBackend {
     this.log.info('relay_failed', error);
     this.event('RelayDisconnected');
     this.relay?.close(); this.relay = null;
+    this.closeCarrier();
     this.network?.close(); this.network?.free(); this.network = null;
     this.hosted = { state: 'failed', reason: error };
     this.boot('relay', 'failed', error); this.relayChanged();

@@ -22,7 +22,7 @@ const win = new Window({ url: 'https://app.example.test/browser.html' });
 for (const key of ['window', 'document', 'navigator', 'Event', 'CustomEvent']) {
   Object.defineProperty(globalThis, key, { value: key === 'window' ? win : win[key], configurable: true });
 }
-const { BrowserCoreClient, scriptURL, PublicPrewarm, availableCarriers, startCarriers, validateNetworkConfiguration, loadNetworkConfiguration, initializeWorkerWasm, ToastLayer, toastLifetime } = await import(pathToFileURL(join(dir, 'entry.mjs')));
+const { BrowserCoreClient, createTorClient, createTorSockets, isPublicEndpoint, scriptURL, PublicPrewarm, availableCarriers, startCarriers, validateNetworkConfiguration, loadNetworkConfiguration, initializeWorkerWasm, ToastLayer, toastLifetime } = await import(pathToFileURL(join(dir, 'entry.mjs')));
 const originalFetch = globalThis.fetch;
 const config = { snapshot_url: 'https://seeds.example.test/current.tar.gz', snapshot_sha256: 'a'.repeat(64), forwarder_url: 'wss://bridge.example.test/stream', capability: 'b'.repeat(43) };
 const deferred = () => { let resolve, reject; const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; }); return { promise, resolve, reject }; };
@@ -590,4 +590,117 @@ test('RTC dials enforce the configured endpoint and keep direct data independent
     if (originalPeer === undefined) delete globalThis.RTCPeerConnection;
     else globalThis.RTCPeerConnection = originalPeer;
   }
+});
+
+test('Tor accepts only canonical public IPv4 endpoints on NTCP2 ports', async () => {
+  for (const host of ['::1', 'router.example', '0.0.0.0', '10.1.1.1', '127.0.0.1', '169.254.1.1', '172.31.1.1',
+    '100.64.0.1', '192.168.1.1', '192.0.0.8', '192.0.2.1', '192.88.99.1', '198.19.1.1', '198.51.100.1',
+    '203.0.113.1', '224.2.2.2', '255.255.255.255', '8.08.8.8', '8..8.8', '8.256.8.8', null]) {
+    assert.equal(isPublicEndpoint(host, 1024), false, String(host));
+  }
+  for (const port of [0, 443, 1023, 65536, 1024.5, '1024']) assert.equal(isPublicEndpoint('8.8.8.8', port), false);
+  for (const port of [1024, 65535]) assert.equal(isPublicEndpoint('8.8.8.8', port), true);
+  const client = createTorClient(async () => ({ ready() {}, close() {}, openPublic: assert.fail }));
+  const sockets = createTorSockets(client);
+  try {
+    await client.ready;
+    for (const endpoint of ['localhost:2000', '[::1]:1024', '10.0.0.1:2345', '9.9.9.9:443', '9.9.9.9:01234']) {
+      assert.throws(() => sockets.socket(endpoint), /Invalid public NTCP2 endpoint/);
+    }
+    await assert.rejects(client.openPublic('127.0.0.1', 5000), /Invalid public NTCP2 endpoint/);
+  } finally { sockets.close(); }
+});
+
+test('an abandoned Arti dial occupies a stream slot until its late result is freed', async t => {
+  const late = deferred(), never = new Promise(() => {});
+  let dials = 0, freed = 0;
+  const client = createTorClient(async () => ({
+    ready() {}, close() {},
+    openPublic() { dials++; return dials === 1 ? late.promise : never; },
+  }));
+  const sockets = createTorSockets(client);
+  t.after(() => sockets.close());
+  await client.ready;
+  const pending = Array.from({ length: 64 }, () => sockets.socket('9.9.9.9:2345'));
+  await tick();
+  assert.equal(dials, 64);
+  assert.throws(() => sockets.socket('9.9.9.9:3456'), /unavailable/);
+  pending[0].close();
+  await assert.rejects(client.openPublic('9.9.9.9', 3456), /unavailable/);
+  late.resolve({ free() { freed++; } });
+  await tick();
+  assert.equal(freed, 1);
+  sockets.socket('9.9.9.9:3456');
+  await tick();
+  assert.equal(dials, 65);
+});
+
+test('a full receive queue retries the same Tor frame before reading the next one or EOF', async () => {
+  const frames = [Uint8Array.of(1, 2), Uint8Array.of(3), new Uint8Array()];
+  let reads = 0, freed = 0, closed = 0;
+  const client = createTorClient(async () => ({
+    ready() {}, close() { closed++; },
+    async openPublic() { return { read: async () => frames[reads++], free() { freed++; } }; },
+  }));
+  const sockets = createTorSockets(client);
+  try {
+    const socket = sockets.socket('8.8.8.8:1024');
+    const received = [], attempts = [];
+    socket.onmessage = event => {
+      attempts.push(event);
+      if (attempts.length <= 2) { assert.equal(reads, 1); return false; }
+      received.push(...new Uint8Array(event.data));
+      return true;
+    };
+    const close = await new Promise(resolve => { socket.onclose = resolve; });
+    assert.equal(close.wasClean, true);
+    assert.deepEqual(received, [1, 2, 3]);
+    assert.equal(attempts.length, 4);
+    assert.equal(attempts[0], attempts[1]);
+    assert.equal(attempts[1], attempts[2]);
+    assert.equal(reads, 3);
+    assert.equal(freed, 1);
+  } finally { sockets.close(); }
+  assert.equal(closed, 1);
+});
+
+test('Tor sends owned 64 KiB frames in order with a 128 KiB budget', async () => {
+  const gate = deferred(), writes = [];
+  const client = createTorClient(async () => ({
+    ready() {}, close() {},
+    openPublic() { return { read: () => new Promise(() => {}), free() {},
+      async write(bytes) { writes.push(bytes[0]); await gate.promise; } }; },
+  }));
+  const sockets = createTorSockets(client);
+  try {
+    const socket = sockets.socket('9.9.9.9:65535');
+    await new Promise(resolve => { socket.onopen = resolve; });
+    const frame = new Uint8Array(65536);
+    assert.throws(() => socket.send(new Uint8Array(65537)));
+    frame[0] = 1; socket.send(frame);
+    frame[0] = 2; socket.send(frame);
+    frame.fill(0);
+    assert.throws(() => socket.send(frame));
+    await tick();
+    assert.deepEqual(writes, [1]);
+    assert.equal(socket.bufferedAmount, 131072);
+    gate.resolve();
+    await tick();
+    assert.deepEqual(writes, [1, 2]);
+    assert.equal(socket.bufferedAmount, 0);
+  } finally { sockets.close(); }
+});
+
+test('Tor config is independent of RTC, Direct Sockets and forwarder credentials', () => {
+  const snapshot = { snapshot_url: config.snapshot_url, snapshot_sha256: config.snapshot_sha256 };
+  for (const mode of [{ transport: 'tor' }, { transports: ['raw', 'tor'] }]) {
+    const { config: parsed, rtc } = validateNetworkConfiguration({ ...snapshot, ...mode });
+    assert.equal(rtc, null);
+    assert.deepEqual(availableCarriers(parsed, false), [{ ...snapshot, transport: 'tor' }]);
+    for (const field of ['forwarder_url', 'webrtc_url', 'capability']) {
+      assert.throws(() => validateNetworkConfiguration({ ...snapshot, ...mode, [field]: config[field] ?? config.forwarder_url }));
+    }
+  }
+  const { config: mixed } = validateNetworkConfiguration({ ...config, transports: ['tor', 'wss'] });
+  assert.deepEqual(availableCarriers(mixed, false)[0], { ...snapshot, transport: 'tor' });
 });

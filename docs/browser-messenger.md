@@ -216,6 +216,27 @@ WSS-трафик к форвардеру дробится равномерным
 Tor Browser: WSS пойдёт через Tor, и форвардер увидит точку выхода Tor, а не IP
 клиента. Tor поверх I2P — дополнительный, не обязательный слой.
 
+#### Tor в обычной вкладке
+
+Для локальной сборки выполните из корня gipny
+`scripts/stage-tor-assets.sh /path/to/i2phone/target/tor-pkg`. Укажите
+`"transport": "tor"` в `browser-config.json` либо `"transports": ["raw", "tor"]`,
+чтобы сначала попробовать Direct Sockets в установленном IWA. Для Tor достаточно
+параметров снимка. Worker загружает Arti и Snowflake из `tor/`, когда доходит
+до этого маршрута. Если файлы отсутствуют или запуск Tor не удался, клиент
+сообщает `failed` и переходит к следующему явно указанному транспорту.
+
+Arti входит в сеть Tor по WSS через публичный мост Snowflake. Выход Tor открывает
+TCP-соединение с публичным IPv4 I2P-пира на разрешённом порту NTCP2 от 1024.
+Мост видит IP браузера, время и объём трафика. Выход видит IP и порт I2P-пира
+и время соединения. NTCP2 шифрует канал между браузерным роутером и пиром.
+Содержимое сообщений доступно только собеседникам.
+
+Первая цель — настольные Chromium и Firefox. Лимит памяти, учитываемой Arti, —
+128 МиБ, одновременно допускается до 64 потоков вместе с открываемыми.
+Холодный старт может занять несколько минут. На iOS этот маршрут пока не проверен.
+[Подготовка файлов и конфигурации](browser-network-deployment.md#локальная-проверка-tor)
+
 #### Прямой WebRTC к I2P-пиру
 
 Для прямого подключения укажите в `browser-config.json` адрес NTCP2 из подписанного
@@ -483,6 +504,23 @@ Private fixtures require a loopback page.
 Relay-only ICE does not hide signaling metadata from the WSS endpoint/CDN.
 TURN observes client IP, timing and volume. NTCP2 remains encrypted end to end
 between the browser router and I2P peer; traffic indistinguishability is unproven.
+
+For a local Tor build, run `scripts/stage-tor-assets.sh /path/to/i2phone/target/tor-pkg`
+from the gipny repository root. Set `"transport": "tor"` in `browser-config.json`,
+or use `"transports": ["raw", "tor"]` to try Direct Sockets first in an installed
+IWA. Tor requires only the snapshot settings. The router worker loads Arti and
+Snowflake from `tor/` when the Tor attempt starts. Missing assets or a bootstrap
+failure produce a `failed` carrier event. Only the configured order controls retries.
+
+Arti reaches Tor through a public Snowflake WSS bridge. The bridge sees the
+browser IP, timing and traffic volume. The exit connects to the public IPv4
+address and permitted NTCP2 port (1024 or higher) from the I2P peer’s RouterInfo
+and observes connection timing. NTCP2 encrypts the link from the browser router
+to that peer. Messages remain end-to-end encrypted between correspondents.
+
+Desktop Chromium and Firefox are the initial targets. Arti’s memory accounting
+limit is 128 MiB. Up to 64 streams may be open or opening at once. Cold startup
+can take several minutes. The Tor carrier has yet to be validated on iOS.
 
 For direct WebRTC, set `transport` to `webrtc` or `webrtc-direct` and supply
 `webrtc_peers` as shown above. Each entry maps an IPv4 NTCP2 address from a

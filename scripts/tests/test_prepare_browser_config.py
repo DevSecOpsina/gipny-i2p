@@ -18,6 +18,15 @@ class BrowserConfig(unittest.TestCase):
                 config = {**snapshot, 'transports': order, **fields}
                 self.assertEqual(validate(config), config)
 
+    def test_tor_has_no_forwarder(self):
+        for route in [{'transport': 'tor'}, {'transports': ['raw', 'tor']}]:
+            config = {**snapshot, **route}
+            self.assertEqual(validate(config), config)
+            for field in [{'forwarder_url': bridge['forwarder_url']}, {'capability': bridge['capability']},
+                          {'webrtc_url': rtc['webrtc_url']}, {'transports': ['tor', 'tor']}]:
+                with self.subTest(route=route, field=field), self.assertRaises(ValueError):
+                    validate({**config, **field})
+
     def test_signed_manifest_and_pinned_archive(self):
         url = 'https://pages.example.org/project/app/snapshots/latest.json'
         signed = {'snapshot_url': url, 'transports': ['raw']}

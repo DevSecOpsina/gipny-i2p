@@ -7,17 +7,17 @@
  * shape the router already binds (`onopen`/`onmessage`/`onerror`/`onclose` +
  * `send`/`close`/`bufferedAmount`), chunking the readable stream into at most
  * one 64 KiB frame per message (socket.rs MAX_FRAME). */
-const FRAME = 64 * 1024;
+export const FRAME = 64 * 1024;
 /** Worker → socket bytes not yet handed to the OS. Mirrors socket.rs
  * MAX_BUFFERED (2 × 64 KiB) minus one frame: Rust waits above 64 KiB and then
  * writes at most one 64 KiB frame, so at most 128 KiB is ever outstanding. */
 const SEND_BUDGET = 128 * 1024;
 const DEADLINE = 30_000;
 
-interface RawTcpSocket {
+export interface RawTcpSocket {
   opened: Promise<{ readable: ReadableStream<Uint8Array>; writable: WritableStream<Uint8Array> }>;
-  closed: Promise<undefined>;
-  close(): Promise<undefined>;
+  closed?: Promise<unknown>;
+  close(): Promise<unknown>;
 }
 type RawGlobal = typeof globalThis & {
   TCPSocket?: new (host: string, port: number, options?: { noDelay?: boolean; keepAliveDelay?: number }) => RawTcpSocket;
@@ -34,6 +34,13 @@ function parseEndpoint(endpoint: string): { host: string; port: number } {
   return { host, port };
 }
 
+function openDirect(endpoint: string): RawTcpSocket {
+  const ctor = (globalThis as RawGlobal).TCPSocket;
+  if (!ctor) throw new Error('Direct Sockets unavailable');
+  const { host, port } = parseEndpoint(endpoint);
+  return new ctor(host, port, { noDelay: true });
+}
+
 /** WebSocket-shaped local adapter over a Direct Sockets TCP connection, bound
  * by Rust as `RawSocket` via `globalThis.gipnyRawSocket`. */
 export class WorkerRawSocket {
@@ -42,45 +49,46 @@ export class WorkerRawSocket {
   readyState = 0;
   readonly protocol = '';
   onopen: ((event: Event) => void) | null = null;
-  onmessage: ((event: MessageEvent) => void) | null = null;
+  onmessage: ((event: MessageEvent) => boolean | void) | null = null;
   onerror: ((event: Event) => void) | null = null;
   onclose: ((event: CloseEvent) => void) | null = null;
   private socket: RawTcpSocket | null = null;
   private writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
-  private pendingWrites = 0;
+  private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   private timer!: ReturnType<typeof setTimeout>;
 
-  constructor(endpoint: string) {
-    const ctor = (globalThis as RawGlobal).TCPSocket;
-    if (typeof ctor !== 'function') { this.fail(); return; }
-    let host: string, port: number;
-    try { ({ host, port } = parseEndpoint(endpoint)); } catch { this.fail(); return; }
+  constructor(endpoint: string, connect: (endpoint: string) => RawTcpSocket = openDirect) {
     let socket: RawTcpSocket;
-    try { socket = new ctor(host, port, { noDelay: true }); } catch { this.fail(); return; }
+    try { socket = connect(endpoint); } catch { this.fail(); return; }
     this.socket = socket;
     this.timer = setTimeout(() => this.fail(), DEADLINE);
     void socket.opened.then(
       ({ readable, writable }) => {
-        if (this.readyState === 3) { void socket.close(); return; }
+        if (this.readyState === 3) { void socket.close().catch(() => {}); return; }
         clearTimeout(this.timer);
         this.readyState = 1;
         this.writer = writable.getWriter();
+        const reader = this.reader = readable.getReader();
         this.onopen?.(new Event('open'));
-        void this.pump(readable.getReader());
+        void this.pump(reader);
       },
       () => this.fail(),
     );
-    void socket.closed.then(() => this.finish(true), () => this.finish(false));
+    // Drain the readable before reporting FIN, including any frame waiting for Rust.
+    void socket.closed?.catch(() => this.finish(false));
   }
 
   private async pump(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
     try {
-      for (;;) {
+      while (this.readyState === 1) {
         const { value, done } = await reader.read();
         if (done) { this.finish(true); return; }
-        for (let offset = 0; offset < value.byteLength; offset += FRAME) {
+        for (let offset = 0; offset < value.byteLength && this.readyState === 1; offset += FRAME) {
           const frame = value.subarray(offset, offset + FRAME).slice();
-          this.onmessage?.(new MessageEvent('message', { data: frame.buffer }));
+          const event = new MessageEvent('message', { data: frame.buffer });
+          while (this.readyState === 1 && (!this.onmessage || this.onmessage(event) === false)) {
+            await new Promise(resolve => setTimeout(resolve, 2));
+          }
         }
       }
     } catch {
@@ -89,14 +97,12 @@ export class WorkerRawSocket {
   }
 
   send(data: Uint8Array): void {
-    if (this.readyState !== 1 || !this.writer || !data.byteLength || data.byteLength > 65536
+    if (this.readyState !== 1 || !this.writer || !data.byteLength || data.byteLength > FRAME
       || this.bufferedAmount + data.byteLength > SEND_BUDGET) throw new Error('raw socket send limit');
     const bytes = new Uint8Array(data);
     this.bufferedAmount += bytes.byteLength;
-    this.pendingWrites++;
     void this.writer.write(bytes).then(() => {
       this.bufferedAmount -= bytes.byteLength;
-      this.pendingWrites--;
     }, () => this.finish(false));
   }
 
@@ -108,20 +114,20 @@ export class WorkerRawSocket {
     if (this.readyState === 3) return;
     clearTimeout(this.timer);
     this.readyState = 3;
-    this.onclose?.(new CloseEvent('close', { wasClean: clean }));
+    if (this.reader) {
+      void this.reader.cancel().catch(() => {});
+      this.reader.releaseLock();
+      this.reader = null;
+    }
+    if (this.writer) {
+      void this.writer.abort().catch(() => {});
+      this.writer.releaseLock();
+      this.writer = null;
+    }
+    void this.socket?.close().catch(() => {});
+    this.socket = null;
+    this.onclose?.(new CloseEvent('close', { wasClean: clean && this.bufferedAmount === 0 }));
   }
 
-  close(): void {
-    if (this.readyState === 3) return;
-    clearTimeout(this.timer);
-    this.readyState = 3;
-    const socket = this.socket;
-    this.socket = null;
-    const writer = this.writer;
-    this.writer = null;
-    if (writer) void writer.close().catch(() => {});
-    if (socket) void socket.close().catch(() => {});
-    // Our own close is not evidence of an NTCP2 clean EOF.
-    this.onclose?.(new CloseEvent('close', { wasClean: false }));
-  }
+  close(): void { this.finish(false); }
 }

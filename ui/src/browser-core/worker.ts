@@ -1,7 +1,6 @@
 import init from '../../../browser-router/pkg/gipny_browser_router.js';
 import { BrowserBackend } from './backend';
 import { WorkerRtcSocket } from './networking/rtc-transport';
-import { WorkerRawSocket } from './networking/raw-sockets';
 import { initializeWorkerWasm } from './initialization';
 
 const scope = globalThis as unknown as {
@@ -11,7 +10,7 @@ const scope = globalThis as unknown as {
 Object.assign(globalThis, {
   gipnyRtcSocket: (endpoint: string, protocol: string) => new WorkerRtcSocket(endpoint, protocol,
     (url, auth, port) => scope.postMessage({ event: 'rtc_connect', endpoint: url, protocol: auth }, [port])),
-  gipnyRawSocket: (endpoint: string) => new WorkerRawSocket(endpoint),
+  gipnyRawSocket: (endpoint: string) => backend.openRawSocket(endpoint),
 });
 const backend = new BrowserBackend((event, payload) => scope.postMessage({ event, payload }));
 const ready = initializeWorkerWasm(async () => {
