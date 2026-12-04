@@ -93,7 +93,8 @@ export type BrowserState = {
   ui: Record<string, string>; muted: string[]; pinnedMessages: number[];
 };
 export function newState(displayName: string): BrowserState {
-  return { version: 2, nextId: 1, displayName, contacts: [], messages: [], attachments: [], delivery_expiry_notices: [], groups: [], outbox: [], seen: [], initials: {}, tombstones: [], transfers: [], closedFiles: [], earlyParts: [], ui: {}, muted: [], pinnedMessages: [] };
+  return { version: 2, nextId: 1, displayName, contacts: [], messages: [], attachments: [], delivery_expiry_notices: [], groups: [], outbox: [], seen: [], initials: {}, tombstones: [], transfers: [], closedFiles: [], earlyParts: [],
+    ui: { chat_prefs: JSON.stringify({ clearOnLock: true }) }, muted: [], pinnedMessages: [] };
 }
 export { loadState } from './state-format';
 

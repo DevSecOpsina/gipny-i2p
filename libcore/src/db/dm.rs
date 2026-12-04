@@ -751,6 +751,24 @@ mod tests {
     }
 
     #[test]
+    fn first_open_defaults_to_clearing_and_respects_stored_preferences() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.db");
+        let db = Db::open_plain(&path).unwrap();
+        db.clear_unsaved_transcripts().unwrap();
+        let prefs: serde_json::Value = serde_json::from_slice(&db.get_setting("ui_chat_prefs").unwrap().unwrap()).unwrap();
+        assert_eq!(prefs["clearOnLock"], true);
+        assert_eq!(prefs["saveHistory"], serde_json::json!({}));
+
+        let stored = br#"{"clearOnLock":false,"ttlSecs":600}"#;
+        db.set_setting("ui_chat_prefs", stored).unwrap();
+        drop(db);
+        let reopened = Db::open_plain(&path).unwrap();
+        reopened.clear_unsaved_transcripts().unwrap();
+        assert_eq!(reopened.get_setting("ui_chat_prefs").unwrap().unwrap(), stored);
+    }
+
+    #[test]
     fn automatic_logout_respects_old_history_and_new_chat_defaults_after_reopen() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("history.db");
