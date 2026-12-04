@@ -1,0 +1,9 @@
+name = "gipny-ygg-ws"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+# Yggdrasil peers listen on non-standard ports; Workers refuse them unless this flag is set.
+compatibility_flags = ["allow_custom_ports"]
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGINS = "https://devsecopsina.github.io"
