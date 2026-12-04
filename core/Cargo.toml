@@ -64,10 +64,10 @@ gio = "0.22"
 rodio = { version = "0.23", default-features = false, features = ["wav", "playback"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Security_Credentials_UI", "Win32_System_WinRT"] }
-windows-future = "0.3"
+windows = { version = "0.101", features = ["Security_Credentials_UI", "Win32_System_WinRT"] }
+windows-future = "0.101"
 
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Wdk_System_SystemInformation",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Memory",
