@@ -1,5 +1,6 @@
 import { DEFAULT_TTL_SECS, MAX_TTL_SECS } from './message-lifetime';
 import { selectedBrowserFiles, forgetBrowserFiles } from '../features/files/browser-files';
+import { isLang } from '../features/localization/i18n';
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen, type UnlistenFn } from '@tauri-apps/api/event';
 
@@ -64,6 +65,29 @@ export interface ChatPrefs {
   clearOnLock: boolean;
   /** Explicit choices by targetKey. A missing key still needs a decision. */
   saveHistory?: Record<string, boolean>;
+  /** An empty target follows the UI language. */
+  translateTarget?: string;
+  translateAuto?: boolean;
+  translate?: Record<string, { source?: string; target?: string; auto?: boolean }>;
+}
+
+function isTranslationLanguage(value: unknown): value is string {
+  return value === '' || isLang(value);
+}
+
+function mergeChatTranslations(current: ChatPrefs['translate'], patch: unknown): NonNullable<ChatPrefs['translate']> {
+  const result = { ...current };
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return result;
+  for (const [key, value] of Object.entries(patch)) {
+    if (!/^(contact|group):.+$/.test(key) || !value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const { source, target, auto } = value as Record<string, unknown>;
+    const override = { ...result[key] };
+    if (isTranslationLanguage(source)) override.source = source;
+    if (isTranslationLanguage(target)) override.target = target;
+    if (typeof auto === 'boolean') override.auto = auto;
+    if (Object.keys(override).length) result[key] = override;
+  }
+  return result;
 }
 
 export interface Contact {
@@ -844,9 +868,13 @@ export class Api {
    * picked it themselves — which is what stops us reminding them about the
    * default on every launch. */
   static async getChatPrefs(): Promise<ChatPrefs> {
+    const defaults = { ttlSecs: null, ttlChosen: false, clearOnLock: false, translateTarget: '', translateAuto: false, translate: {} };
     try {
-      const parsed: unknown = JSON.parse((await invoke<string | null>('get_ui_data', { key: 'chat_prefs' })) ?? '{}');
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ttlSecs: null, ttlChosen: false, clearOnLock: false };
+      const raw = (await invoke<string | null>('get_ui_data', { key: 'chat_prefs' })) ?? '{}';
+      // Even the larger browser store rejects chat_prefs strings above this length.
+      if (raw.length > 256 * 1024) return defaults;
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return defaults;
       const o = parsed as Record<string, unknown>;
       const ttl = o['ttlSecs'];
       return {
@@ -863,9 +891,12 @@ export class Api {
         threadRead: Object.fromEntries(Object.entries(o.threadRead && typeof o.threadRead === 'object' ? o.threadRead : {})
           .filter(([key, value]) => /^(contact|group):.+\/[1-9]\d*$/.test(key) && Number.isSafeInteger(value) && value >= 0)),
         clearOnLock: o['clearOnLock'] === true,
+        translateTarget: isTranslationLanguage(o.translateTarget) ? o.translateTarget : '',
+        translateAuto: o.translateAuto === true,
+        translate: mergeChatTranslations(undefined, o.translate),
       };
     } catch {
-      return { ttlSecs: null, ttlChosen: false, clearOnLock: false };
+      return defaults;
     }
   }
   /** Change one preference without dropping the others.
@@ -883,7 +914,11 @@ export class Api {
   static updateChatPrefs(patch: Partial<ChatPrefs>): Promise<void> {
     const write = Api.chatPrefsWrite.then(async () => {
       const current = await Api.getChatPrefs();
-      await Api.setChatPrefs({ ...current, ...patch,
+      const { translateTarget, translateAuto, translate, ...other } = patch;
+      await Api.setChatPrefs({ ...current, ...other,
+        ...(isTranslationLanguage(translateTarget) ? { translateTarget } : {}),
+        ...(typeof translateAuto === 'boolean' ? { translateAuto } : {}),
+        ...(translate ? { translate: mergeChatTranslations(current.translate, translate) } : {}),
         ...(patch.chatTtlSecs ? { chatTtlSecs: { ...current.chatTtlSecs, ...patch.chatTtlSecs } } : {}),
         ...(patch.mentionsOnly ? { mentionsOnly: { ...current.mentionsOnly, ...patch.mentionsOnly } } : {}),
         ...(patch.threadRead ? { threadRead: { ...current.threadRead, ...patch.threadRead } } : {}),

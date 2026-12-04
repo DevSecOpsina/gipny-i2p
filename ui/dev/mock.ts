@@ -187,7 +187,7 @@ if (params.get('demo') === '1') {
   ({ displayName, chatWith, serverName } = demo);
 }
 
-let avatars = '{}';
+const uiData = new Map([['contact_folders', folders], ['avatars', '{}'], ['chat_prefs', '{}']]);
 let downloadPolicy = '';
 const privateNotes = new Map<number, string>();
 const updates = previewUpdates(params.get('update') ?? 'current', event => emit('core_event', event), params.get('platform') === 'android');
@@ -233,11 +233,12 @@ mockIPC(async (cmd, payload) => {
     case 'qr_svg': return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" shape-rendering="crispEdges">'
       + '<rect width="8" height="8" fill="#fff"/><path d="M0 0h3v3H0zM5 0h3v3H5zM0 5h3v3H0zM4 4h1v1H4zM6 5h1v1H6zM5 7h2v1H5z" fill="#000"/></svg>';
     case 'list_contacts': return contacts;
-    case 'get_ui_data': return (a ?? {}).key === 'contact_folders' ? folders : (a ?? {}).key === 'avatars' ? avatars : null;
-    case 'set_ui_data':
-      if ((a ?? {}).key === 'contact_folders') folders = String((a ?? {}).json ?? '[]');
-      if ((a ?? {}).key === 'avatars') avatars = String((a ?? {}).json ?? '{}');
+    case 'get_ui_data': return uiData.get(String(a?.key)) ?? null;
+    case 'set_ui_data': {
+      const key = String(a?.key);
+      if (uiData.has(key)) uiData.set(key, String(a?.json ?? (key === 'contact_folders' ? '[]' : '{}')));
       return null;
+    }
     case 'get_dht_status': return { peers: 14, items: 37, bytes: 912_384, joined: !relayStarting, stores: true, seeds: 1 };
     // Contact 2 is the unreachable one, so it shows the «архив» wording and
     // has no round trip to report — both branches of the readout on one page.

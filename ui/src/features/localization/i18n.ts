@@ -9,24 +9,24 @@ import { vi } from './locales/vi.ts';
 import { hi } from './locales/hi.ts';
 import { zh } from './locales/zh.ts';
 
-export type Lang = 'ru' | 'en' | 'uk' | 'de' | 'km' | 'vi' | 'hi' | 'zh' | 'es';
 export type TranslationKey = keyof typeof ru;
-export const translations = { ru, en, uk, de, km, vi, hi, zh, es } as const;
-export const LANGS: readonly { id: Lang; label: string; flag: string }[] = [
-  { id: 'ru', label: 'Русский', flag: '🇷🇺' },
-  { id: 'en', label: 'English', flag: '🇬🇧' },
-  { id: 'uk', label: 'Українська', flag: '🇺🇦' },
-  { id: 'de', label: 'Deutsch', flag: '🇩🇪' },
-  { id: 'km', label: 'ខ្មែរ', flag: '🇰🇭' },
-  { id: 'vi', label: 'Tiếng Việt', flag: '🇻🇳' },
-  { id: 'hi', label: 'हिन्दी', flag: '🇮🇳' },
-  { id: 'zh', label: '中文', flag: '🇨🇳' },
-  { id: 'es', label: 'Español', flag: '🇪🇸' },
-];
-const locales: Record<Lang, string> = { ru: 'ru-RU', en: 'en-GB', uk: 'uk-UA', de: 'de-DE', km: 'km-KH', vi: 'vi-VN', hi: 'hi-IN', zh: 'zh-CN', es: 'es-ES' };
+export const LANGS = [
+  { id: 'ru', label: 'Русский', flag: '🇷🇺', locale: 'ru-RU', messages: ru },
+  { id: 'en', label: 'English', flag: '🇬🇧', locale: 'en-GB', messages: en },
+  { id: 'uk', label: 'Українська', flag: '🇺🇦', locale: 'uk-UA', messages: uk },
+  { id: 'de', label: 'Deutsch', flag: '🇩🇪', locale: 'de-DE', messages: de },
+  { id: 'km', label: 'ខ្មែរ', flag: '🇰🇭', locale: 'km-KH', messages: km },
+  { id: 'vi', label: 'Tiếng Việt', flag: '🇻🇳', locale: 'vi-VN', messages: vi },
+  { id: 'hi', label: 'हिन्दी', flag: '🇮🇳', locale: 'hi-IN', messages: hi },
+  { id: 'zh', label: '中文', flag: '🇨🇳', locale: 'zh-CN', messages: zh },
+  { id: 'es', label: 'Español', flag: '🇪🇸', locale: 'es-ES', messages: es },
+] as const;
+export type Lang = (typeof LANGS)[number]['id'];
+export const translations = Object.fromEntries(LANGS.map(({ id, messages }) => [id, messages])) as
+  { [L in (typeof LANGS)[number] as L['id']]: L['messages'] };
 const KEY = 'gipny.lang';
 
-export function isLang(value: string | null): value is Lang {
+export function isLang(value: unknown): value is Lang {
   return LANGS.some(({ id }) => id === value);
 }
 
@@ -36,12 +36,10 @@ export function detectLang(saved: string | null, languages: readonly string[], l
   const kbdLang = layoutOrRussian === true ? 'ru'
     : typeof layoutOrRussian === 'string' && isLang(layoutOrRussian) ? layoutOrRussian
     : layoutOrRussian && typeof layoutOrRussian === 'object' ? detectKeyboardLang(layoutOrRussian) : null;
-  if (kbdLang === 'ru' || languages.some(tag => /^ru(?:-|$)/i.test(tag ?? ''))) return 'ru';
-  for (const tag of languages) {
-    const lang = LANGS.find(({ id }) => new RegExp(`^${id}(?:-|$)`, 'i').test(tag ?? ''))?.id;
-    if (lang) return lang === 'en' && kbdLang ? kbdLang : lang;
-  }
-  return kbdLang ?? 'en';
+  const system = detectSystemLangs(languages);
+  if (kbdLang === 'ru' || system.includes('ru')) return 'ru';
+  const first = system[0];
+  return first === 'en' && kbdLang ? kbdLang : first ?? kbdLang ?? 'en';
 }
 
 export function isRussianLayout(keys: Iterable<string>): boolean {
@@ -103,7 +101,7 @@ applyDocumentLang();
 
 export function getLang(): Lang { return currentLang; }
 export function getDetectedLang(): Lang { return detectedLang; }
-export function getLocale(): string { return locales[currentLang]; }
+export function getLocale(): string { return LANGS.find(({ id }) => id === currentLang)!.locale; }
 
 export function setLang(lang: Lang): void {
   if (!isLang(lang)) return;

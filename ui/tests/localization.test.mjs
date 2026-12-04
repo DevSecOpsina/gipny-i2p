@@ -220,6 +220,19 @@ test('locale choice respects saved preferences and handles unavailable storage',
   assert.equal(ui.getLocale(), 'ru-RU');
 });
 
+test('system languages collect unique navigator, Intl and keyboard languages in order', (ctx) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  ctx.after(() => Object.defineProperty(globalThis, 'navigator', original));
+  ctx.mock.method(Intl, 'DateTimeFormat', () => ({ resolvedOptions: () => ({ locale: 'vi-VN' }) }));
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    languages: ['fr-FR', 'HI-in', 'hi', 'deutsch', 'DE-at'], language: 'uk',
+  } });
+  assert.deepEqual(ui.detectSystemLangs(undefined, ['ñ']), ['hi', 'de', 'uk', 'vi', 'es']);
+  assert.deepEqual(ui.detectSystemLangs(undefined, ['ß']), ['hi', 'de', 'uk', 'vi']);
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+  assert.deepEqual(ui.detectSystemLangs(), ['vi']);
+});
+
 test('a delayed Russian keyboard detection respects both saved and newly chosen German', async () => {
   await build({ configFile: false, logLevel: 'silent', build: {
     outDir: dir, emptyOutDir: false, lib: { entry: 'src/features/localization/i18n.ts', formats: ['es'], fileName: () => 'i18n.mjs' },
@@ -1010,6 +1023,65 @@ test('overlapping history, timer and clear-on-lock writes merge without losing a
     ]);
     assert.deepEqual(prefs, { ttlSecs: 300, ttlChosen: true, clearOnLock: false, saveHistory: { 'contact:1': true, 'group:team': false } });
   } finally { Api.getChatPrefs = original.get; Api.setChatPrefs = original.set; }
+});
+
+test('translation preferences discard malformed stored fields and keep valid overrides', async (ctx) => {
+  let raw;
+  ctx.mock.method(win.__TAURI_INTERNALS__, 'invoke', async () => raw);
+  raw = JSON.stringify({
+    translateTarget: 'es-ES', translateAuto: 'true', ttlSecs: 600, unknown: true,
+    translate: {
+      'bad:1': { auto: true }, 'contact:': { source: 'de' }, 'group:null': null, 'contact:2': ['en'],
+      'contact:3': { source: 'fr', target: 1, auto: 'false', extra: true },
+      'contact:4': { source: 5, target: 'uk', auto: false, extra: true },
+      'group:team': { source: '', target: 'UK', auto: 1 },
+    },
+  });
+  const prefs = await Api.getChatPrefs();
+  assert.equal(prefs.ttlSecs, 600);
+  assert.equal(prefs.unknown, undefined);
+  assert.equal(prefs.translateTarget, '');
+  assert.equal(prefs.translateAuto, false);
+  assert.deepEqual(prefs.translate, { 'contact:4': { target: 'uk', auto: false }, 'group:team': { source: '' } });
+
+  const oversized = Object.fromEntries(Array.from({ length: 10000 }, (_, i) => ['contact:' + i, { target: 'de' }]));
+  for (raw of [null, '{', 'null', '[]', '{"translateTarget":42,"translate":[]}', '{"translate":"en"}', JSON.stringify({ translate: oversized })]) {
+    const defaults = await Api.getChatPrefs();
+    assert.equal(defaults.translateTarget, '');
+    assert.equal(defaults.translateAuto, false);
+    assert.deepEqual(defaults.translate, {});
+  }
+});
+
+test('translation defaults and partial chat overrides round trip and notify subscribers', async (ctx) => {
+  let raw = JSON.stringify({ ttlSecs: 300, saveHistory: { 'contact:1': true } });
+  ctx.mock.method(win.__TAURI_INTERNALS__, 'invoke', async (cmd, args) => {
+    assert.equal(args.key, 'chat_prefs');
+    if (cmd === 'get_ui_data') return raw;
+    assert.equal(cmd, 'set_ui_data');
+    raw = args.json;
+  });
+  const changes = [];
+  ctx.after(Api.onChatPrefsChanged(prefs => changes.push(prefs)));
+  await Promise.all([
+    Api.updateChatPrefs({ translateTarget: 'es', translateAuto: true, translate: { 'contact:1': { source: 'de', target: 'vi' } } }),
+    Api.updateChatPrefs({ translate: { 'group:team': { source: '', target: 'hi', auto: true } } }),
+    Api.updateChatPrefs({ translate: { 'contact:1': { target: '', auto: false } } }),
+  ]);
+  const prefs = await Api.getChatPrefs();
+  assert.equal(prefs.translateTarget, 'es');
+  assert.equal(prefs.translateAuto, true);
+  assert.deepEqual(prefs.translate, {
+    'contact:1': { source: 'de', target: '', auto: false },
+    'group:team': { source: '', target: 'hi', auto: true },
+  });
+  assert.equal(prefs.ttlSecs, 300);
+  assert.deepEqual(prefs.saveHistory, { 'contact:1': true });
+  assert.equal(changes.length, 3);
+  assert.deepEqual(changes.at(-1), prefs);
+
+  await Api.updateChatPrefs({ translateTarget: '', translateAuto: false });
+  assert.deepEqual(await Api.getChatPrefs(), { ...prefs, translateTarget: '', translateAuto: false });
 });
 
 test('switching languages preserves unsent text, attachments, reply, editor and console history', async () => {
