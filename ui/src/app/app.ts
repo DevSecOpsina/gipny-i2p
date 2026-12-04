@@ -18,6 +18,7 @@ import { Calls } from '../features/voice/calls';
 import { ChatView } from '../features/messaging/chat';
 import { ToastLayer } from '../features/notifications/toast';
 import { installEffects } from './effects';
+import { NavigationStack } from './nav';
 
 export class App extends View {
   el: HTMLElement;
@@ -26,12 +27,13 @@ export class App extends View {
   private current: View | null = null;
   private coveredDraft: ReturnType<MainView['captureDraft']> = null;
   private updateBanner = h('div', { class: 'update-banner hidden', role: 'status', 'aria-live': 'polite' });
-  private updateModalEl: HTMLElement | null = null;
+  private dismissUpdateModal: (() => void) | null = null;
   private updateProgressEl: HTMLElement | null = null;
   private updateStatusEl: HTMLElement | null = null;
   private updateActionsEl: HTMLElement | null = null;
   private modalClosers = new Set<() => void>();
   private modalSequence = 0;
+  private nav: NavigationStack;
   private toasts = new ToastLayer();
 
   readonly calls: Calls;
@@ -40,14 +42,33 @@ export class App extends View {
 
   constructor(private store: Store) {
     super();
+    this.nav = new NavigationStack(() => store.selectedChat.set(null));
     this.calls = new Calls(this, store);
     store.onCallFrame = (peer, frame, at) => this.calls.receive(peer, frame, at);
     this.subs.push(() => { store.onCallFrame = undefined; });
     this.subs.push(installEffects());
     this.el = h('div', { class: 'stack app-root', style: { height: '100%' } }, this.updateBanner);
-    this.sub(store.view, (v) => this.render(v));
-    this.sub(store.screenLocked, () => this.render(store.view.get()), false);
-    this.sub(store.selectedChat, () => this.closeModals(), false);
+    const onePane = window.matchMedia('(max-width: 800px)');
+    const syncChat = () => {
+      const chat = store.selectedChat.get();
+      this.nav.setChat(chat && onePane.matches && this.current instanceof MainView ? targetKey(chat) : null);
+    };
+    this.sub(store.view, (view) => {
+      this.nav.clear();
+      this.render(view);
+      syncChat();
+    });
+    this.sub(store.screenLocked, (locked) => {
+      if (locked) this.nav.clear();
+      this.render(store.view.get());
+      syncChat();
+    }, false);
+    this.sub(store.selectedChat, () => {
+      this.closeModals();
+      syncChat();
+    }, false);
+    onePane.addEventListener('change', syncChat);
+    this.subs.push(() => onePane.removeEventListener('change', syncChat));
     this.sub(store.toast, (t) => this.renderToast(t));
     this.sub(store.updateAvailable, (info) => this.onUpdateAvailable(info));
     this.sub(store.updateProgress, (p) => this.onUpdateProgress(p));
@@ -90,6 +111,7 @@ export class App extends View {
 
   override destroy(): void {
     this.closeModals();
+    this.nav.destroy();
     this.clearToasts();
     this.toasts.destroy();
     this.current?.destroy();
@@ -153,7 +175,7 @@ export class App extends View {
   }
 
   closeModals(): void {
-    for (const close of [...this.modalClosers]) close();
+    for (const close of [...this.modalClosers].reverse()) close();
   }
 
   openModal(build: (close: () => void) => HTMLElement, onClose?: () => void): () => void {
@@ -162,6 +184,7 @@ export class App extends View {
     const previous = document.activeElement;
     const close = () => {
       if (!this.modalClosers.delete(close)) return;
+      this.nav.closeModal(close);
       const containedFocus = backdrop.contains(document.activeElement);
       backdrop.firstElementChild?.dispatchEvent(new Event('gipny-modal-close'));
       onClose?.();
@@ -174,7 +197,10 @@ export class App extends View {
     };
     this.modalClosers.add(close);
     backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
-    const panel = build(close);
+    let panel: HTMLElement;
+    try { panel = build(close); }
+    catch (error) { close(); throw error; }
+    if (!this.modalClosers.has(close)) return close;
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-modal', 'true');
     const heading = panel.querySelector<HTMLElement>('.modal-title, h1, h2');
@@ -199,6 +225,7 @@ export class App extends View {
     });
     backdrop.appendChild(panel);
     document.body.appendChild(backdrop);
+    this.nav.openModal(close);
     panel.focus({ preventScroll: true });
     return close;
   }
@@ -262,7 +289,7 @@ export class App extends View {
     if (!info) { this.closeUpdateModal(); return; }
     // Settings owns its live status and install action while it is open.
     if (document.querySelector('[data-update-section]')) return;
-    if (this.updateModalEl) this.closeUpdateModal();
+    this.closeUpdateModal();
     this.openUpdateModal(info);
   }
 
@@ -352,7 +379,6 @@ export class App extends View {
 
   private openUpdateModal(info: UpdateInfo): void {
     if (this.store.screenLocked.get()) return;
-    const backdrop = h('div', { class: 'modal-backdrop update-modal' });
     this.updateStatusEl = h('div', {
       class: 'fp',
       style: { marginTop: '8px', wordBreak: 'break-all' },
@@ -402,7 +428,7 @@ export class App extends View {
       })(),
     );
 
-    const modal = h('div', { class: 'modal' },
+    const modal = h('div', { class: 'modal update-modal' },
       h('div', { class: 'modal-header' },
         h('div', { class: 'modal-title' }, tr('app.a_new_version_is_available')),
       ),
@@ -418,17 +444,16 @@ export class App extends View {
       h('div', { class: 'modal-footer' }, this.updateActionsEl),
     );
 
-    backdrop.appendChild(modal);
-    document.body.appendChild(backdrop);
-    this.updateModalEl = backdrop;
+    this.dismissUpdateModal = this.openModal(() => modal, () => {
+      this.dismissUpdateModal = null;
+      this.updateProgressEl = null;
+      this.updateStatusEl = null;
+      this.updateActionsEl = null;
+    });
   }
 
   private closeUpdateModal(): void {
-    this.updateModalEl?.remove();
-    this.updateModalEl = null;
-    this.updateProgressEl = null;
-    this.updateStatusEl = null;
-    this.updateActionsEl = null;
+    this.dismissUpdateModal?.();
   }
 }
 

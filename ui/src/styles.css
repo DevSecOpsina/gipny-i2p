@@ -2674,6 +2674,17 @@ select.input { width: 100%; }
   .contact { padding: 10px 12px; }
 }
 
+@media (max-width: 800px) {
+  /* One pane at a time, as a flex column rather than a one-column grid: on
+     Chromium 83 the grid's row kept the content height inside a `calc()`-sized
+     .main (365 px of 800 on the Honor), a flex item fills it. */
+  .main { display: flex; flex-direction: column; }
+  .main > .sidebar { flex: 1 1 auto; min-height: 0; border-right: none; }
+  .main > .stack.grow { flex: 1 1 auto; min-height: 0; }
+  .main:not(.has-chat) > .stack.grow { display: none !important; }
+  .main.has-chat > .sidebar { display: none !important; }
+}
+
 /* --- 5. Phone: one pane at a time ---------------------------------------- */
 
 @media (max-width: 600px) {
@@ -2689,14 +2700,6 @@ select.input { width: 100%; }
 
   #app { height: var(--app-height, 100%) !important; }
   .main { height: 100% !important; min-height: 0; }
-  /* One pane at a time, as a flex column rather than a one-column grid: on
-     Chromium 83 the grid's row kept the content height inside a `calc()`-sized
-     .main (365 px of 800 on the Honor), a flex item fills it. */
-  .main { display: flex; flex-direction: column; }
-  .main > .sidebar { flex: 1 1 auto; min-height: 0; border-right: none; }
-  .main > .stack.grow { flex: 1 1 auto; min-height: 0; }
-  .main:not(.has-chat) > .stack.grow { display: none !important; }
-  .main.has-chat > .sidebar { display: none !important; }
 
   /* Give conversation text a larger step on phones. */
   body { font-size: var(--fs-lg); }
