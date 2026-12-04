@@ -162,12 +162,12 @@ legacy rejection, enrollment interruption, одновременная публи
 Локальные проверки можно выполнять в рабочем дереве. Финальную платформенную
 матрицу запускают на общем коммите в GitHub Actions. [Сборка и релизы](build-release.md).
 
-Проверено **2026-10-28**, commit `a66d223`: [native Linux job](https://github.com/gluckdev/gipny-i2p/actions/runs/40763085227/job/123079901381)
+Проверено **2026-10-28**, commit `a66d223`: [native Linux job](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40763085227/job/123079901381)
 прошёл 175 libcore unit tests и 9 `first_run` tests, включая оба independent-open
-сценария, canonical aliases и очистку registry. [Android arm64 Rust/JNI job](https://github.com/gluckdev/gipny-i2p/actions/runs/40763085162/job/123080654685)
+сценария, canonical aliases и очистку registry. [Android arm64 Rust/JNI job](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40763085162/job/123080654685)
 прошёл cross-check libcore all-targets и настоящего Core/JNI bridge.
 
-На том же commit [Mac Intel job](https://github.com/gluckdev/gipny-i2p/actions/runs/40763085162/job/123080655273)
+На том же commit [Mac Intel job](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40763085162/job/123080655273)
 прошёл полностью: 175 libcore unit tests, 8 `first_run` (KDF timing отдельно
 исключён), 4 compat, 4 agent `main.rs` unit + 1 card integration, 29 Core и 10 i2p-embed.
 Отдельный ad-hoc signed test binary действительно выполнил
@@ -175,18 +175,18 @@ legacy rejection, enrollment interruption, одновременная публи
 **1 passed, 0 failed, 0 ignored**, а не пустой фильтр. Проверены native enrollment,
 повторный unlock, отказ копии профиля при выборе второго реального Keychain
 и удаление credential. Это software Keychain test, не SEP/аппаратная аттестация;
-[Apple Silicon job](https://github.com/gluckdev/gipny-i2p/actions/runs/40763085162/job/123080655067)
+[Apple Silicon job](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40763085162/job/123080655067)
 не получил hosted runner: annotation сообщает `The job was not acquired by
 Runner of type hosted even after multiple attempts`, с notice о capacity
 constraints macOS arm64. Он отменён до исполнения; native positive на arm64
 тогда не был проверен из-за ёмкости CI, а не source failure. На `93295f1`
-[Intel](https://github.com/gluckdev/gipny-i2p/actions/runs/40772462125/job/123112992184)
-и [Apple Silicon](https://github.com/gluckdev/gipny-i2p/actions/runs/40772462125/job/123112992186)
+[Intel](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40772462125/job/123112992184)
+и [Apple Silicon](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40772462125/job/123112992186)
 прошли полностью; в каждом логе настоящий native Keychain case дал
 **1 passed, 0 failed, 0 ignored**. В каждом также прошли 175 libcore unit,
 8 `first_run`, 4 compat, 4 agent unit + 1 card integration, 29 Core и 10 i2p-embed.
 
-На `a66d223` [Windows unit job](https://github.com/gluckdev/gipny-i2p/actions/runs/40763085162/job/123080655160)
+На `a66d223` [Windows unit job](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40763085162/job/123080655160)
 прошёл compile checks всех callers, но завершился `STATUS_STACK_OVERFLOW`
 после `sqlcipher_mlock: VirtualLock() returned 0 LastError=1453`.
 Исходник pinned SQLCipher 4.14 и [upstream issue #619](https://github.com/sqlcipher/sqlcipher/issues/619)
@@ -197,7 +197,7 @@ constraints macOS arm64. Он отменён до исполнения; native p
 Source archive проверен по checksum `Cargo.lock`; новый Windows integration
 `sqlcipher_windows` исчерпывает lock quota отдельного child process и требует
 успешного SQL запроса и настоящего предупреждения отказа `VirtualLock`.
-На [Windows `93295f1`](https://github.com/gluckdev/gipny-i2p/actions/runs/40772462125/job/123112992335)
+На [Windows `93295f1`](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40772462125/job/123112992335)
 исходный retry test и native DPAPI roundtrip прошли; переполнение стека
 не повторилось. Полный libcore suite дал **146 passed / 21 failed** из-за
 отдельного отказа `VirtualLock` в нашем обязательном key-page backend.
@@ -205,7 +205,7 @@ Dedicated SQLCipher quota test после этого был skipped; успеш�
 результат ему ещё не приписывается. Подготовлен ограниченный Windows quota retry
 и отдельный child test восстановления/исчерпания общего бюджета, см.
 [memory-security.md](memory-security.md).
-На [Windows `bd73d8b`](https://github.com/gluckdev/gipny-i2p/actions/runs/40781835097/job/123145643890)
+На [Windows `bd73d8b`](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40781835097/job/123145643890)
 protected-key recovery/budget test уже PASS. SQLCipher child также exit0 после
 SQL assertions, но parent test ожидал старое `VirtualLock()` вместо реального
 `VirtualLock(ADDR,SIZE)`: шаг FAILED, следующий полный suite skipped.

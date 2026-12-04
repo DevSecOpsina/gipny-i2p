@@ -323,9 +323,9 @@ RTT включает прикладные очереди и echo; это не on
 
 ## Первый измеренный baseline: 2026-11-16
 
-[Run 43875210051](https://github.com/gluckdev/gipny-i2p/actions/runs/43875210051)
+[Run 43875210051](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/43875210051)
 завершился **failure**; JSON и логи сохранены в
-[artifact 14235656172](https://github.com/gluckdev/gipny-i2p/actions/runs/43875210051/artifacts/14235656172).
+[artifact 14235656172](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/43875210051/artifacts/14235656172).
 Чтобы результаты не зависели от срока хранения Actions artifacts, агрегаты
 сохранены в [JSON baseline](benchmarks/2026-11-16-native-lanes-baseline.json)
 с SHA256 исходных performance JSON и архива. В копии нет временных Destination;
@@ -401,10 +401,10 @@ Cap 8 оказался худшим по goodput и не уложил ни од�
 
 ## Повтор 6,4,6,4: неполная серия
 
-[Run43891707369](https://github.com/gluckdev/gipny-i2p/actions/runs/43891707369),
+[Run43891707369](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/43891707369),
 SHA`589ad57`, завершился failure. Санитизированные агрегаты и SHA256 исходных
 файлов сохранены в [JSON повтора](benchmarks/2026-11-16-native-lanes-repeat.json).
-Архив [artifact14241830678](https://github.com/gluckdev/gipny-i2p/actions/runs/43891707369/artifacts/14241830678)
+Архив [artifact14241830678](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/43891707369/artifacts/14241830678)
 имеет SHA256 `0d14b7c7a4da4fd073e57b59c2c4a919da2b849221c4e19dc97c28e3c1dce306`.
 
 | Точка / cap | Проверено байтов | Goodput B/s | Файл, с | Echo p95, с | В срок / отправлено | Результат |

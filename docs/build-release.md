@@ -6,7 +6,7 @@
 к этому SHA через manifests. [Release workflow](../.github/workflows/release.yml).
 
 Последний опубликованный на 18 ноября 2026 года предварительный выпуск —
-[v0.5.0-alpha.1](https://github.com/gluckdev/gipny-i2p/releases/tag/v0.5.0-alpha.1).
+[v0.5.0-alpha.1](https://github.com/DevSecOpsina/gipny-i2p/releases/tag/v0.5.0-alpha.1).
 Для beta остаются проверки межплатформенной совместимости, адаптации сети
 и переноса профиля. [Условия выпуска](plans/2026-11-16-beta.md).
 Нативный iOS снят с beta. История сборки и условия бесплатной публикации приведены в [сравнении платформ](platform-packaging.md).
@@ -63,7 +63,7 @@ Rust закреплён на `1.93.1`, Android NDK — `27.3.13750724`. `tauri-c
 от SHA commit: guard проверяет тип объекта до checkout и точный `HEAD` после.
 Первый preview на `a66d223` выявил такую ошибку pin и остановил Windows job
 до сборки зависимостей. Windows shipping job позднего preview `589ad57`
-[прошёл](https://github.com/gluckdev/gipny-i2p/actions/runs/43891757344/job/133394702166);
+[прошёл](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/43891757344/job/133394702166);
 это не проверка установки NSIS на компьютере пользователя.
 
 Windows memory-security CI также выявил upstream SQLCipher logger recursion

@@ -1,6 +1,6 @@
 # Браузерный мессенджер: реализация и статус интеграции
 
-Дата: **2026-11-01**. Рабочая ветка — `feat/browser-messenger`, PR — [#144 (DRAFT)](https://github.com/gluckdev/gipny-i2p/pull/144).
+Дата: **2026-11-01**. Рабочая ветка — `feat/browser-messenger`, PR — [#144 (DRAFT)](https://github.com/DevSecOpsina/gipny-i2p/pull/144).
 Базовый коммит: `318b2d5` (слияние PR #143 router spike в `main`).
 Все сборки и исполнение тестов выполняются **исключительно в GitHub Actions**. Локальные сборки не запускаются и не инструктируются.
 
@@ -51,7 +51,7 @@
 
 ## Матрица статуса (Done / In Progress / External Blocked)
 
-Проверенный код — `fa60b02`, [run 41329839707](https://github.com/gluckdev/gipny-i2p/actions/runs/41329839707):
+Проверенный код — `fa60b02`, [run 41329839707](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/41329839707):
 полный двухбраузерный CI acceptance, восстановление очереди и offline-история PASS.
 Прошли 46 WASM, 89 session и 14 routing-path тестов, обе холодные загрузки,
 платформенные проверки и CodeQL. Последующие правки документации фиксируют

@@ -108,7 +108,7 @@ netDb и измерения телефона остаются критериям
 
 ### Подтверждённый результат
 
-Коммит `d1eccd7`, [GitHub run 41269666409](https://github.com/gluckdev/gipny-i2p/actions/runs/41269666409)
+Коммит `d1eccd7`, [GitHub run 41269666409](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/41269666409)
 (pull_request) и `41269662893` (push): core и release WASM собраны с `--locked`,
 все **9 тестов в Chrome прошли**. В первом прогоне `7e99adc` тест чистого
 закрытия нашёл гонку `flush`/close; она исправлена с проверкой отсутствия
@@ -123,7 +123,7 @@ NTCP2, exploratory и мобильный lifecycle пока не измерен�
 
 ## Проверка живого NTCP2 (продолжение 2026-11-01)
 
-На `b912f01` [run 41272794574](https://github.com/gluckdev/gipny-i2p/actions/runs/41272794574)
+На `b912f01` [run 41272794574](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/41272794574)
 прошёл целиком: WASM build, 9 тестов runtime в Chrome, 5 Python-тестов границы
 форвардера и 3 WASM-теста NTCP2 в Chrome. Проверены native i2pd из pinned C++
 `6b214f74d2c1b9d892cda29119f0942097cbfd85`, публичный пэр из свежего verified
@@ -155,7 +155,7 @@ bind'ит listener, а `classify` и `connect` используют его на�
 
 ## Полный Router и exploratory: этап 2 пройден (2026-11-01)
 
-Коммит `d18630c`, [GitHub run 41277188521](https://github.com/gluckdev/gipny-i2p/actions/runs/41277188521):
+Коммит `d18630c`, [GitHub run 41277188521](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/41277188521):
 **3 Chrome unit, 10 Chrome runtime, 6 Python forwarder, 3 Chrome NTCP2 и
 1 Chrome exploratory tests PASS**, сборки core/release WASM с `--locked`.
 Сборки и исполнение тестов выполнялись только в GitHub Actions.
@@ -197,7 +197,7 @@ ZIP артефакта вместе с метаданными — 987 085 бай
 
 ## Доставка netDb и полный холодный bootstrap (2026-11-01)
 
-Коммит `6b37dc2`, [CI 41281997598](https://github.com/gluckdev/gipny-i2p/actions/runs/41281997598):
+Коммит `6b37dc2`, [CI 41281997598](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/41281997598):
 core/release WASM build, **3 unit + 10 runtime + 5 snapshot + 6 forwarder +
 3 NTCP2 tests PASS**; затем два холодных live-сценария страницы прошли.
 Перед этим повтор на документационном `953014f` (`41278342212`) прошёл
@@ -255,7 +255,7 @@ OPFS/passkey и PWA lifecycle. Публичный сервис снапшото�
 Зафиксированные выше 27 тестов и 2 холодных старта — это история спайка сетевого ядра,
 а не работающего приложения мессенджера.
 
-Вся дальнейшая работа перенесена в PR [#144 (DRAFT)](https://github.com/gluckdev/gipny-i2p/pull/144)
+Вся дальнейшая работа перенесена в PR [#144 (DRAFT)](https://github.com/DevSecOpsina/gipny-i2p/pull/144)
 на ветке `feat/browser-messenger`. В него добавлены: криптоядро `gipny-libcore`,
 актор `BrowserEngine` в Web Worker, двухслотовый OPFS vault с WebLocks,
 адаптер UI, PWA-оболочка и встроенный релей.
@@ -267,7 +267,7 @@ OPFS/passkey и PWA lifecycle. Публичный сервис снапшото�
 - **WASM release сборка:** компилируется с `--locked`.
 - **WASM-тесты:** 45/45 PASS, включая 9/9 engine tests (`bb0578e`).
 - **NTCP2 handshake в Chrome:** PASS.
-- **Холодный bootstrap:** оба профиля (desktop и constrained) PASS в CI [41306799095](https://github.com/gluckdev/gipny-i2p/actions/runs/41306799095), 50,28 / 34,35 с до готовности. Это эмуляция Chrome, не физический телефон.
+- **Холодный bootstrap:** оба профиля (desktop и constrained) PASS в CI [41306799095](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/41306799095), 50,28 / 34,35 с до готовности. Это эмуляция Chrome, не физический телефон.
 - **Сквозная доставка двух браузеров (`run_messenger_ci.py`):** НЕ подтверждена.
 - **Физические мобильные устройства и публичный хостинг:** НЕ выполнены.
 - **Пин нативного роутера:** зафиксирован на `62c013003233df3cc8ab6563563848ff3c316330`, сборщик браузерных пакетов генерирует актуальные ссылки на git и обновлённый манифест.

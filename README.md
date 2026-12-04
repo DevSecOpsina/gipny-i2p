@@ -14,7 +14,7 @@
 
 ## Состояние
 
-На 18 ноября 2026 года последний опубликованный предварительный выпуск — [v0.5.0-alpha.1](https://github.com/gluckdev/gipny-i2p/releases/tag/v0.5.0-alpha.1). Pages публикует веб-клиент из `main`. Порядок публикации и проверки офлайн-запуска описан в [руководстве по деплою](scripts/deploy/README.md).
+На 18 ноября 2026 года последний опубликованный предварительный выпуск — [v0.5.0-alpha.1](https://github.com/DevSecOpsina/gipny-i2p/releases/tag/v0.5.0-alpha.1). Pages публикует веб-клиент из `main`. Порядок публикации и проверки офлайн-запуска описан в [руководстве по деплою](scripts/deploy/README.md).
 
 Готовится **rc.7** в `release/0.5.0-beta.1`; alpha2 не публикуется. Метаданные
 пакетов имеют версию `0.5.0-rc.7`. Версия в файле, успешная сборка,
@@ -28,7 +28,7 @@ Native и browser WSS/WebRTC CI прошли на baseline `2139725`; новые
 ## Начать общение
 
 1. Для компьютера или Android выберите подходящий пакет на
-   [странице релизов](https://github.com/gluckdev/gipny-i2p/releases), когда он
+   [странице релизов](https://github.com/DevSecOpsina/gipny-i2p/releases), когда он
    опубликован. Сверьте SHA256; [порядок проверки](docs/update-verification.md).
    Android-клиенту нужна системная WebView не старше Chromium 83 (Huawei
    WebView 11 на EMUI 11 — самая старая поддерживаемая).

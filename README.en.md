@@ -14,7 +14,7 @@ of gipny; the [migration history](MIGRATION-i2p.md) is retained separately.
 
 ## Status
 
-As of 18 November 2026, the newest published prerelease is [v0.5.0-alpha.1](https://github.com/gluckdev/gipny-i2p/releases/tag/v0.5.0-alpha.1). Pages publishes the web client from `main`. See the [deployment guide](scripts/deploy/README.md) for publication and offline startup checks.
+As of 18 November 2026, the newest published prerelease is [v0.5.0-alpha.1](https://github.com/DevSecOpsina/gipny-i2p/releases/tag/v0.5.0-alpha.1). Pages publishes the web client from `main`. See the [deployment guide](scripts/deploy/README.md) for publication and offline startup checks.
 
 Development targets **rc.7** on `release/0.5.0-beta.1`; alpha2 will not be
 published. Package metadata says `0.5.0-rc.7`. A source version, a passing build,
@@ -28,7 +28,7 @@ are not planned.
 ## Get started
 
 1. Choose a package for your OS and architecture from
-   [published releases](https://github.com/gluckdev/gipny-i2p/releases), when available.
+   [published releases](https://github.com/DevSecOpsina/gipny-i2p/releases), when available.
    Verify its [SHA256 checksum](docs/update-verification.md). The Android client
    needs a system WebView of Chromium 83 or newer (Huawei WebView 11 on EMUI 11
    is the oldest supported).

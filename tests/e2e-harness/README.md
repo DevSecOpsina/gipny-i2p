@@ -31,7 +31,7 @@ application SHA; push без force не перезаписывает продв�
 PR, tag и обычный ручной pinned-check pin не изменяют.
 
 Это исправляет обнаруженный release verification gap: на `bd73d8b` все четыре
-сценария прошли, но [head job](https://github.com/gluckdev/gipny-i2p/actions/runs/40781835085/job/123145580713)
+сценария прошли, но [head job](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40781835085/job/123145580713)
 показывает pin `7761d85409bd508909f130f95815d575aa18b9f2` и фактически выбранный
 upstream `6ba5fd5c`. Эти PASS относятся к upstream router, а не доказывают
 доставку shipping pin. Изменённый выбор ревизии требует нового GHA run с
@@ -55,7 +55,7 @@ sudo, timeout, parse или смена identity остаются ошибкам�
 — влияние non-dumpable режима на доступ к `/proc/<pid>`.
 
 В checkpoint `a66d223` agent e2e выполнил 7/7 команд и OFF → REVOKE → exit 0,
-но [job](https://github.com/gluckdev/gipny-i2p/actions/runs/40763085219/job/123080056599)
+но [job](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40763085219/job/123080056599)
 завершился ошибкой именно на прежнем cross-process `/proc` чтении. Это не общий
 PASS agent e2e. Исправление observer и его новые tests требуют следующего GHA run.
 Отдельный шаг после сборки задаёт абсолютный
@@ -68,7 +68,7 @@ observer; loopback и неверный starttime должны отвергать
 На `93295f1` первые 6/7 tests прошли, но реальный child test остановился до
 spawn: прежний относительный путь искался из каталога Cargo package. Workflow
 исправлен на абсолютный путь. При этом отдельный
-[Linux security job на том же SHA](https://github.com/gluckdev/gipny-i2p/actions/runs/40772462125/job/123112992138),
+[Linux security job на том же SHA](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40772462125/job/123112992138),
 где путь изначально был абсолютным, прошёл все 7/7 observer tests, включая
 реальный non-dumpable child, sudo observation, loopback rejection и неверный
 starttime. Этот job использует stub router: он доказывает OS/proc-проверку,

@@ -2,7 +2,7 @@
 
 Сверка / Reviewed: 2026-11-18. Public Pages `browser-config.json` по последней
 проверке отвечает 404; публичный bridge не подтверждён. На baseline `2139725`
-[CI WSS и WebRTC](https://github.com/gluckdev/gipny-i2p/actions/runs/43891713781)
+[CI WSS и WebRTC](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/43891713781)
 прошёл по 11 acceptance checks, включая файл и восстановление после reload/остановки
 хостинга. Это fixture, не физический телефон или TURN. Новые beta изменения
 требуют своей проверки. / Baseline transport CI passed; public deployment,
@@ -81,7 +81,7 @@ Cromite153.0.8010.37 отдельно проверен на Linux: при шта
 На `875a318` восстановление очереди через WebRTC прошло с квитанцией и одной
 копией в истории. На `b53459c` WSS превысил 300 секунд ожидания сообщения после
 перезапуска, а тест WebRTC завершился на двустороннем звуке до проверки очереди.
-[Прогон 875a318](https://github.com/gluckdev/gipny-i2p/actions/runs/44312581501) · [Прогон b53459c](https://github.com/gluckdev/gipny-i2p/actions/runs/44322195198).
+[Прогон 875a318](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/44312581501) · [Прогон b53459c](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/44322195198).
 
 Для размещения с форвардером оператор выполняет следующие шаги.
 
@@ -396,7 +396,7 @@ two seconds. Delivery still requires the recipient's receipt.
 On `875a318` WebRTC recovery produced a receipt and a single history entry.
 On `b53459c` the WSS receiver timed out after 300 seconds waiting for the
 queued message, and the WebRTC run stopped at the bidirectional audio check
-before it could test recovery. [Run on 875a318](https://github.com/gluckdev/gipny-i2p/actions/runs/44312581501) · [Run on b53459c](https://github.com/gluckdev/gipny-i2p/actions/runs/44322195198).
+before it could test recovery. [Run on 875a318](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/44312581501) · [Run on b53459c](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/44322195198).
 
 Deployments using a forwarder require the following steps.
 

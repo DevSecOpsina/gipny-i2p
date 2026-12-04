@@ -50,7 +50,7 @@ WebKit 27.2: профиль за 0,3–0,5 с, вход в чаты за 0,7 с,
 
 | Проект | Дата, звёзды | Что это | Значение для нас |
 |---|---|---|---|
-| gluckdev/gipny-i2p PR #143 | 2026-11-01 | emissary-core в Chrome/WASM | единственный I2P-роутер в браузере, который находит веб-поиск |
+| DevSecOpsina/gipny-i2p PR #143 | 2026-11-01 | emissary-core в Chrome/WASM | единственный I2P-роутер в браузере, который находит веб-поиск |
 | PurpleI2P/i2pd, go-i2p/go-i2p, eepnet/emissary | issues на 2026-11-08 | 0 issues про wasm, WebAssembly, browser, Emscripten | upstream-портов нет; emissary v0.4.0 (2026-04-12), наш пин `5e696a9` новее |
 | [NeuroMarshal/axon-i2p](https://github.com/NeuroMarshal/axon-i2p), [axon](https://github.com/NeuroMarshal/axon) | 2026-10-17, 0 звёзд | client-only I2P-роутер (PoC) на библиотеке Axon: ядро без I/O, `no_std + alloc`, время передаёт вызывающий, CI собирает `wasm32v1-none`; NTCP2, reseed, туннели, garlic, streaming; нет SSU2, профилирования и шифрованных LeaseSet; новая личность при каждом старте; написан ИИ, не проверялся | ориентир по форме «sans-I/O» ядра, которое переносимо в браузер; не зависимость и не «уже сделали» |
 | [ethereum/webtor-rs](https://github.com/ethereum/webtor-rs) | v0.5.7 2026-01-06, 27 звёзд, переехал из privacy-ethereum | Tor-клиент на Arti 1.8.0 в WASM: Snowflake по WebSocket и WebRTC (Turbo → KCP → SMUX), WebTunnel; ~1,2 МБ gzip; без onion-сервисов, без мобильной оптимизации, без аудита | зрелый образец «Rust-ядро + мост»; слоистый транспорт поверх WebRTC — готовый ответ на надёжность DataChannel |

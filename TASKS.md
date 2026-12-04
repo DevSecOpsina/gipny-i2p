@@ -266,7 +266,7 @@ file:line в отчётах):
 live baseline ещё требуется.
 
 Первый live I2P benchmark завершён:
-https://github.com/gluckdev/gipny-i2p/actions/runs/43875210051.
+https://github.com/DevSecOpsina/gipny-i2p/actions/runs/43875210051.
 Все 8 файлов по 32 MiB доставлены; run failure из-за echo deadline на 1/3/8.
 В этой серии 4 lanes — 202497 B/s, 6 — 175265 B/s, 8 — 45087 B/s.
 Повторного причинного сравнения нет; default4 сохранён, media-ready выводов

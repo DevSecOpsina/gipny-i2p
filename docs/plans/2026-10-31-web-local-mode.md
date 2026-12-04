@@ -148,7 +148,7 @@ Pages по `/gipny-i2p/app/`. Сразу после слияния владел�
 
 План проверки реализуемости роутера выполнен: PR #143 (router spike) успешно
 влит в `main` коммитом `318b2d5` (см. `docs/plans/2026-11-01-browser-router-wasm.md`).
-Следующий этап — полный автономный браузерный мессенджер в PR [#144 (DRAFT)](https://github.com/gluckdev/gipny-i2p/pull/144)
+Следующий этап — полный автономный браузерный мессенджер в PR [#144 (DRAFT)](https://github.com/DevSecOpsina/gipny-i2p/pull/144)
 на ветке `feat/browser-messenger` (см. `docs/plans/2026-11-01-browser-messenger.md`).
 
 Сравнение двух подходов:

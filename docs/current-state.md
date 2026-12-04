@@ -11,7 +11,7 @@
 GitHub ответил через outproxy. Стабильного релиза для скачивания ещё не было,
 поэтому проверка обновления завершилась ошибкой. Для неё задано
 `continue-on-error`, поэтому весь запуск имеет статус success.
-[Задания i2p-embed](https://github.com/gluckdev/gipny-i2p/actions/runs/44240401850).
+[Задания i2p-embed](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/44240401850).
 
 ## Реализовано и проверено
 
@@ -19,7 +19,7 @@ GitHub ответил через outproxy. Стабильного релиза �
 |---|---|
 | Native I2P, сообщения, группы, файлы | Собственный Core/Session поверх встроенного C++i2pd. Native external/embedded/agent/offline CI на `2139725` PASS; новые beta изменения требуют повторения |
 | Браузерная самостоятельная сеть | JavaScript/Worker управляет локальным WASM router/криптографией и OPFS. WSS/WebRTC bridge переносит NTCP2-байты; сервер не хранит профиль и не заменяет browser Core |
-| Browser WSS и WebRTC | [Baseline CI](https://github.com/gluckdev/gipny-i2p/actions/runs/43891713781): по11 assertions, 5MiB файл, переписка, receipts, reload и работа после остановки app host. Физические телефоны/TURN не проверены |
+| Browser WSS и WebRTC | [Baseline CI](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/43891713781): по11 assertions, 5MiB файл, переписка, receipts, reload и работа после остановки app host. Физические телефоны/TURN не проверены |
 | Защитная политика | Application Destination: 2 hops inbound / 2 outbound, padding включён; caffeine/cocaine режимы удалены. Exploratory pool — отдельная политика; не приравнивать hops, tunnels, streams и router sessions |
 | Файловые lanes | Default до4, measurement override1…8; окно16. Первый sweep1…8 доставил все файлы, но нарушил probes deadline на1/3/8. Native пробует по одному потоку и сравнивает скорость подтверждения частей; браузер регулирует число одновременных отправок по подтверждениям и таймаутам |
 | Предзапуск | Native единый router, параллельные client/relay и owned cancellation; browser public bootstrap/cache/preload до unlock, generation guards. Измеренный выигрыш cold/warm ещё не установлен |
@@ -72,7 +72,7 @@ installer checks. Release preview был неполным (macOS runner capacity
 On beta commit `bb68aa7`, embedded-router jobs passed on Windows x64/ARM64
 and macOS Intel/ARM64. The Android arm64 router build and both file-delivery
 jobs passed. GitHub answered through the outproxy. The optional updater job failed because there was no stable release to download.
-[CI jobs](https://github.com/gluckdev/gipny-i2p/actions/runs/44240401850).
+[CI jobs](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/44240401850).
 
 Development targets beta; alpha2 is not being published. Baseline `2139725`
 passed native delivery, browser WSS/WebRTC, build/security and CodeQL checks.

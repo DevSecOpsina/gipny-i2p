@@ -13,16 +13,16 @@ GitHub Pages опубликовал веб-клиент из `main` на ком�
 Проверка сборки в Chrome открыла экран профиля повторно после отключения
 сети. Публичный `app/browser-config.json` при проверке 18 ноября вернул
 HTTP 404. Доставка сообщений через этот адрес требует конфигурации моста.
-[Запуск деплоя](https://github.com/gluckdev/gipny-i2p/actions/runs/44265938257) ·
+[Запуск деплоя](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/44265938257) ·
 [Порядок публикации](../scripts/deploy/README.md).
 
 ## Состояние Pages при проверке 16 ноября
 
 - `https://devsecopsina.github.io/gipny-i2p/app/browser.html` возвращает HTTP 200,
   соседний `browser-config.json` — HTTP 404.
-- Последний успешный [Pages run 42515393363](https://github.com/gluckdev/gipny-i2p/actions/runs/42515393363)
+- Последний успешный [Pages run 42515393363](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/42515393363)
   построен из `e124b2fa50f9ae37bbada8173e7e2361984b5b25`. В
-  [build log](https://github.com/gluckdev/gipny-i2p/actions/runs/42515393363/job/128837176879)
+  [build log](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/42515393363/job/128837176879)
   в `2026-11-08T19:32:13.994Z` записано:
   `No public network configuration supplied; the WASM client opens with offline storage only.`
 - Repository variable `GIPNY_BROWSER_CONFIG_JSON` отсутствует; у environment
@@ -44,7 +44,7 @@ GitHub Pages предоставляет [статический хостинг](
 
 ## Где browser-owned I2P уже работал
 
-- В [CI run 41329839707](https://github.com/gluckdev/gipny-i2p/actions/runs/41329839707)
+- В [CI run 41329839707](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/41329839707)
   на `fa60b02` две независимые браузерные Emissary instances прошли все семь
   acceptance assertions. Assets, config и snapshot обслуживались локально;
   harness поднимал временный byte forwarder. Результат зафиксирован в
@@ -63,7 +63,7 @@ GitHub Pages предоставляет [статический хостинг](
 | Изменение | Подтверждённый эффект |
 | --- | --- |
 | `7e99adc` → `fceeafc` → `318b2d5` → `426e2ec` → `36981ca`, 1 ноября | Добавлены WASM runtime, NTCP2 через byte forwarder, downloaded bootstrap, in-process client sessions и WASM Worker UI |
-| [`e9a4721`](https://github.com/gluckdev/gipny-i2p/commit/e9a4721b3d98fb910836c4aab18c5d294e1e449e), 6 ноября | Pages переведён с `npm run build`/`ui/dist` на WASM + `build:browser`/`ui/browser-dist`; network config читается из необязательной repository variable |
+| [`e9a4721`](https://github.com/DevSecOpsina/gipny-i2p/commit/e9a4721b3d98fb910836c4aab18c5d294e1e449e), 6 ноября | Pages переведён с `npm run build`/`ui/dist` на WASM + `build:browser`/`ui/browser-dist`; network config читается из необязательной repository variable |
 | `6c77c5d`, 8 ноября | Уже существующее отсутствие config отображается как unconfigured/offline; исчезает ложное ожидание прогресса. Сетевой runtime или рабочий публичный endpoint этим commit не удалены |
 
 Проверены build logs всех восьми успешных main Pages deployments с WASM
@@ -71,14 +71,14 @@ GitHub Pages предоставляет [статический хостинг](
 
 | Pages run | Source SHA | Время записи в build log, UTC |
 | --- | --- | --- |
-| [42328944743](https://github.com/gluckdev/gipny-i2p/actions/runs/42328944743) | `1f00d33` | 2026-11-07 02:26:29 |
-| [42334765042](https://github.com/gluckdev/gipny-i2p/actions/runs/42334765042) | `1f00d33` | 2026-11-07 03:37:54 |
-| [42485097051](https://github.com/gluckdev/gipny-i2p/actions/runs/42485097051) | `e911857` | 2026-11-08 13:29:43 |
-| [42491327619](https://github.com/gluckdev/gipny-i2p/actions/runs/42491327619) | `535d74b` | 2026-11-08 14:46:41 |
-| [42491373707](https://github.com/gluckdev/gipny-i2p/actions/runs/42491373707) | `da6a677` | 2026-11-08 14:53:06 |
-| [42508233029](https://github.com/gluckdev/gipny-i2p/actions/runs/42508233029) | `44452fb` | 2026-11-08 18:07:34 |
-| [42513530704](https://github.com/gluckdev/gipny-i2p/actions/runs/42513530704) | `e124b2f` | 2026-11-08 19:10:17 |
-| [42515393363](https://github.com/gluckdev/gipny-i2p/actions/runs/42515393363) | `e124b2f` | 2026-11-08 19:32:13 |
+| [42328944743](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/42328944743) | `1f00d33` | 2026-11-07 02:26:29 |
+| [42334765042](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/42334765042) | `1f00d33` | 2026-11-07 03:37:54 |
+| [42485097051](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/42485097051) | `e911857` | 2026-11-08 13:29:43 |
+| [42491327619](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/42491327619) | `535d74b` | 2026-11-08 14:46:41 |
+| [42491373707](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/42491373707) | `da6a677` | 2026-11-08 14:53:06 |
+| [42508233029](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/42508233029) | `44452fb` | 2026-11-08 18:07:34 |
+| [42513530704](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/42513530704) | `e124b2f` | 2026-11-08 19:10:17 |
+| [42515393363](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/42515393363) | `e124b2f` | 2026-11-08 19:32:13 |
 
 В просмотренной истории всех refs нет конкретного публичного bridge config:
 встречаются fixtures и примеры. Удаление ранее работавшей публичной variable

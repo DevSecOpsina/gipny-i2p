@@ -10,7 +10,7 @@ Gipny — экспериментальный мессенджер поверх I
 
 ### Сообщить об уязвимости
 
-Используйте [приватный отчёт GitHub](https://github.com/gluckdev/gipny-i2p/security/advisories/new).
+Используйте [приватный отчёт GitHub](https://github.com/DevSecOpsina/gipny-i2p/security/advisories/new).
 Если форма недоступна, создайте issue **без технических подробностей** с просьбой
 предоставить приватный канал. Укажите версию/commit, платформу, воспроизведение,
 наблюдаемый ущерб и ожидаемое поведение. Не прикладывайте настоящий профиль,
@@ -74,7 +74,7 @@ are separate protections, not an independent audit or a universal guarantee.
 See the [current feature matrix](docs/current-state.md) for implementation and
 validation boundaries.
 
-Report privately through [GitHub Security](https://github.com/gluckdev/gipny-i2p/security/advisories/new).
+Report privately through [GitHub Security](https://github.com/DevSecOpsina/gipny-i2p/security/advisories/new).
 If unavailable, ask for a private channel in an issue without technical details.
 Include version/commit, platform, reproduction and impact, never real profiles,
 keys, passwords or conversations. The acknowledgement target is seven days;

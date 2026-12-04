@@ -217,10 +217,10 @@ exit_code, duration_ms, truncated}>` через `attach_console` по образ
 **`install-agent.sh`** (Linux + macOS), `set -euo pipefail`, идемпотентен (повторный
 запуск = обновление на месте):
 ```
-curl -fsSL https://raw.githubusercontent.com/gluckdev/gipny-i2p/main/install-agent.sh | sudo bash -s -- 'gipny:v2:…'
+curl -fsSL https://raw.githubusercontent.com/DevSecOpsina/gipny-i2p/main/install-agent.sh | sudo bash -s -- 'gipny:v2:…'
 ```
 `uname -s/-m` → `linux|macos` × `amd64|arm64|x86_64`; последний тег через
-`https://api.github.com/repos/gluckdev/gipny-i2p/releases/latest` (`sed`, без jq);
+`https://api.github.com/repos/DevSecOpsina/gipny-i2p/releases/latest` (`sed`, без jq);
 `releases/download/<tag>/gipny-agent_<ver>_<os>-<arch>.tar.gz` + `SHA256SUMS.txt`,
 проверка `sha256sum -c` / `shasum -a 256`; root (`EUID=0`) → `/usr/local/bin`,
 данные `/var/lib/gipny-agent` (Linux) или `/Library/Application Support/gipny-agent`
@@ -233,7 +233,7 @@ enable-linger`, на macOS `~/Library/LaunchAgents`. Linux: юнит `agent/gipn
 печатает: «Агент запущен. В приложении мастера появится контакт "<name>" с консолью».
 
 **`install-agent.ps1`** (Windows, от администратора):
-`irm https://raw.githubusercontent.com/gluckdev/gipny-i2p/main/install-agent.ps1 | iex` с
+`irm https://raw.githubusercontent.com/DevSecOpsina/gipny-i2p/main/install-agent.ps1 | iex` с
 `$env:GIPNY_MASTER='gipny:v2:…'` (или параметр `-Master`); zip в `%ProgramFiles%\gipny-agent`,
 данные `%ProgramData%\gipny-agent`, `Get-FileHash` против `SHA256SUMS.txt`; автозапуск —
 задача планировщика `schtasks /Create /TN gipny-agent /SC ONSTART /RU SYSTEM /RL HIGHEST`

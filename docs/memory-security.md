@@ -158,9 +158,9 @@ tombstone, destroy с незавершённой загрузкой вложен
 deletion-before-image-response. На checkpoint
 `38892f6691b81a98f4deb55a27e3874fe1358f2e` **2026-10-28** TypeScript/Vite и
 17/17 UI tests прошли в
-[GitHub Actions](https://github.com/gluckdev/gipny-i2p/actions/runs/40759359493/job/123066773196).
+[GitHub Actions](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40759359493/job/123066773196).
 На `a66d2239186c38ff5be73a4647b0fe5c1d8587c9` TypeScript/Vite и
-[18/18 UI tests](https://github.com/gluckdev/gipny-i2p/actions/runs/40763085227/job/123079901884)
+[18/18 UI tests](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40763085227/job/123079901884)
 повторно подтвердили эти cases и locale draft invariants. Это результат
 UI-границы указанных SHA, без гарантии стирания GC и без автоматического
 подтверждения более поздних изменений рабочего дерева.
@@ -202,7 +202,7 @@ weak registry разделяет gate и throttle timestamp между живы�
 не удерживая историю закрытых путей. Create/open и auth mutations используют
 эту границу; разные профили имеют разные gates. Два registry tests и два
 independent-open tests прошли на `a66d223` в
-[Linux CI](https://github.com/gluckdev/gipny-i2p/actions/runs/40763085227/job/123079901381).
+[Linux CI](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40763085227/job/123079901381).
 Межпроцессная блокировка и persistent throttle после закрытия всех handles
 этим не заявлены. Предположение
 отзыва о shared signer проверено по pinned `PrivateKeys::operator=`: signer
@@ -213,11 +213,11 @@ independent-open tests прошли на `a66d223` в
 ## Проверки перед выпуском
 
 **2026-10-28**, checkpoint `38892f6`,
-[Linux Rust job](https://github.com/gluckdev/gipny-i2p/actions/runs/40759359493/job/123066772990):
+[Linux Rust job](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40759359493/job/123066772990):
 173/173 libcore unit tests, 14 crypto, 4 compat (1 fixture generator ignored),
 7 first-run tests и compile-fail doctest прошли. На checkpoint
 `a66d2239186c38ff5be73a4647b0fe5c1d8587c9`
-[Linux Rust job](https://github.com/gluckdev/gipny-i2p/actions/runs/40763085227/job/123079901381)
+[Linux Rust job](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40763085227/job/123079901381)
 прошёл 175/175 libcore, 14/14 crypto, 4 compat + 1 ignored generator,
 9/9 first_run и compile-fail doctest. Новые tests проверили canonical aliases,
 разделение живых профилей и очистку Weak registry, сохранение счётчика/задержки
@@ -247,7 +247,7 @@ cargo test --locked -p i2p-embed --lib process_security::tests
 ```
 
 Остальные платформенные результаты привязаны к своим jobs. На `a66d223`
-[macOS Intel security job](https://github.com/gluckdev/gipny-i2p/actions/runs/40763085162/job/123080655273)
+[macOS Intel security job](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40763085162/job/123080655273)
 прошёл целиком, включая 175 libcore tests и отдельный положительный native
 Keychain test под ad-hoc подписью. Apple Silicon пока ожидается; Mac provider
 и границы software tier описаны в [device-bound-storage.md](device-bound-storage.md).

@@ -268,8 +268,8 @@ ARM Mac DMG и agent. Повтор старого ARM job не запускал�
 Фактический upgrade/Keystore retention не проводился; перед beta нужно
 определить монотонный versionCode и проверить реальную установку поверх.
 
-Исходные артефакты: [preview 43891757344](https://github.com/gluckdev/gipny-i2p/actions/runs/43891757344),
-[installer checks](https://github.com/gluckdev/gipny-i2p/actions/runs/43891745805).
+Исходные артефакты: [preview 43891757344](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/43891757344),
+[installer checks](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/43891745805).
 Установка через updater не была проверена: GitHub ответил через outproxy,
 но `/releases/latest` пока не имеет stable release (`NoStableRelease`).
 Preview metadata и Android signing integrity не заменяют эти отсутствующие

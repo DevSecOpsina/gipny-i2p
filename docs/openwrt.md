@@ -8,7 +8,7 @@ CPU, ABI, ядром и ресурсами конкретной прошивки
 этой проверки приведены ниже. Это не подтверждение запуска на любом роутере.
 
 На 2026-11-16 те же четыре target jobs прошли и в
-[preview 2139725](https://github.com/gluckdev/gipny-i2p/actions/runs/43891757344).
+[preview 2139725](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/43891757344).
 Реальный профиль и I2P на физическом роутере этим не проверены. Для запуска
 agent необходим защищённый OS credential provider: обычная OpenWrt установка
 его не предоставляет автоматически, и код завершится fail-closed.
@@ -181,15 +181,15 @@ floating-point ABI, атомики, Boost, SHA256 OpenSSL и round-trip zlib; з
 на runner). Это не живой I2P-тест и не замер памяти на роутере.
 
 На **2026-10-28**, SHA `38892f6691b81a98f4deb55a27e3874fe1358f2e`,
-[GitHub run 40759359675](https://github.com/gluckdev/gipny-i2p/actions/runs/40759359675)
+[GitHub run 40759359675](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40759359675)
 завершился успешно для всех четырёх targets:
 
 | Rust target | Результат GitHub CI |
 |---|---|
-| `i686-unknown-linux-musl` | [PASS](https://github.com/gluckdev/gipny-i2p/actions/runs/40759359675/job/123066773934) |
-| `armv7-unknown-linux-musleabi` | [PASS](https://github.com/gluckdev/gipny-i2p/actions/runs/40759359675/job/123066773941) |
-| `aarch64-unknown-linux-musl` | [PASS](https://github.com/gluckdev/gipny-i2p/actions/runs/40759359675/job/123066773966) |
-| `x86_64-unknown-linux-musl` | [PASS](https://github.com/gluckdev/gipny-i2p/actions/runs/40759359675/job/123066774182) |
+| `i686-unknown-linux-musl` | [PASS](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40759359675/job/123066773934) |
+| `armv7-unknown-linux-musleabi` | [PASS](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40759359675/job/123066773941) |
+| `aarch64-unknown-linux-musl` | [PASS](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40759359675/job/123066773966) |
+| `x86_64-unknown-linux-musl` | [PASS](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40759359675/job/123066774182) |
 
 Это реальные сборки встроенного роутера и static agent с gates и probes,
 описанными выше, включая запуск `--help`. Они не проверяют OS credential
@@ -200,10 +200,10 @@ provider, открытие рабочего профиля, живую I2P ил�
 новый опубликованный релиз и аппаратная совместимость им не заявлены.
 
 Повторная проверка `a66d2239186c38ff5be73a4647b0fe5c1d8587c9` также завершилась
-успешно для [AArch64](https://github.com/gluckdev/gipny-i2p/actions/runs/40763085172/job/123079901132),
-[i686](https://github.com/gluckdev/gipny-i2p/actions/runs/40763085172/job/123079901665),
-[ARMv7 soft-float](https://github.com/gluckdev/gipny-i2p/actions/runs/40763085172/job/123079901734)
-и [x86_64](https://github.com/gluckdev/gipny-i2p/actions/runs/40763085172/job/123079902088).
+успешно для [AArch64](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40763085172/job/123079901132),
+[i686](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40763085172/job/123079901665),
+[ARMv7 soft-float](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40763085172/job/123079901734)
+и [x86_64](https://github.com/DevSecOpsina/gipny-i2p/actions/runs/40763085172/job/123079902088).
 Границы runtime/provider/kernel этой проверкой не расширены.
 
 Исторически, до требования GitHub-only builds, локально 2026-10-28 прошли
