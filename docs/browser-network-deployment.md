@@ -75,7 +75,7 @@ Unix UTC, `records` — число файлов RouterInfo в архиве (16�
 ```json
 {
   "snapshot_url": "https://devsecopsina.github.io/gipny-i2p/app/snapshots/latest.json",
-  "transports": ["raw"]
+  "transports": ["raw", "tor"]
 }
 ```
 

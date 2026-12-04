@@ -109,7 +109,7 @@ if __name__ == '__main__':
     raw = os.environ.get('GIPNY_BROWSER_CONFIG_JSON', '')
     if not raw and os.environ.get('GIPNY_PAGES_BASE_URL'):
         base = os.environ['GIPNY_PAGES_BASE_URL'].rstrip('/')
-        raw = json.dumps({'snapshot_url': base + '/app/snapshots/latest.json', 'transports': ['raw']})
+        raw = json.dumps({'snapshot_url': base + '/app/snapshots/latest.json', 'transports': ['raw', 'tor']})
     if not raw:
         print('No public network configuration supplied; the WASM client opens with offline storage only.')
         raise SystemExit(0)
