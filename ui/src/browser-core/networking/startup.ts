@@ -1,4 +1,41 @@
-import type { RouterConfig } from './config';
+import { configuredCarriers, type Carrier, type CarrierConfig, type RouterConfig } from './config';
+
+export type CarrierBootStatus = { stage: 'carrier'; state: 'trying' | 'up' | 'failed'; detail: Carrier };
+
+export function availableCarriers(config: RouterConfig, rtcAvailable: boolean): CarrierConfig[] {
+  const raw = typeof (globalThis as { TCPSocket?: unknown }).TCPSocket === 'function';
+  return configuredCarriers(config).filter(({ transport }) => {
+    if (transport === 'raw') return raw;
+    if (transport === 'wss') return typeof WebSocket === 'function';
+    return rtcAvailable;
+  });
+}
+
+/** start_network owns the peer and session deadlines. Its rejection releases
+ * the worker's single router scope before another carrier may install itself. */
+export async function startCarriers<T extends { close(): void; free(): void }>(
+  carriers: CarrierConfig[], active: () => boolean,
+  start: (carrier: CarrierConfig, current: () => boolean) => Promise<T>,
+  onStatus: (status: CarrierBootStatus) => void,
+): Promise<T | null> {
+  for (const carrier of carriers) {
+    if (!active()) return null;
+    let pending = true;
+    const report = (state: CarrierBootStatus['state']): void => onStatus({ stage: 'carrier', state, detail: carrier.transport });
+    report('trying');
+    try {
+      const network = await start(carrier, () => pending && active());
+      if (!active()) { network.close(); network.free(); return null; }
+      report('up');
+      return network;
+    } catch (error) {
+      if (!active()) return null;
+      report('failed');
+      if (carriers.length === 1) throw error;
+    } finally { pending = false; }
+  }
+  throw new Error('All configured browser transports failed');
+}
 
 /** Monotonic milestone timings. Values are elapsed milliseconds since this
  * attempt began; they do not imply that a later stage or tunnel is ready. */

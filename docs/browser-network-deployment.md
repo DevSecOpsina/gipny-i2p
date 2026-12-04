@@ -253,6 +253,38 @@ Forwarder перечитывает candidates каждые 5 мин, lease ис�
 }
 ```
 
+Для последовательных попыток замените `transport` полем `transports`.
+Например, к конфигурации выше с рабочим WSS можно применить такой фрагмент,
+если мост также обслуживает сигналинг на `/rtc` и настроен TURN:
+
+```json
+{
+  "transports": ["raw", "webrtc", "wss"],
+  "webrtc_url": "wss://network.example.invalid/rtc",
+  "rtc_ice_policy": "relay",
+  "rtc_ice_servers": [{
+    "urls": ["turns:turn.example.invalid:5349"],
+    "username": "<temporary TURN username>",
+    "credential": "<temporary TURN credential>"
+  }]
+}
+```
+
+При совместном использовании WSS и WebRTC поле `forwarder_url` задаёт адрес
+`/stream`, а `webrtc_url` — адрес `/rtc`. Оба сервиса проверяют общий
+`capability`. Если в списке нет WSS, для WebRTC подходит и прежнее поле
+`forwarder_url`. Для `webrtc-direct` задайте `webrtc_peers`. Клиент пропускает
+маршруты без адреса сервиса и `raw` без `TCPSocket` в Worker. Пустой список,
+повторы, неизвестные имена и одновременное задание `transport` и `transports`
+считаются ошибкой конфигурации.
+
+В событии `boot_status` для этапа `carrier` поле `detail` содержит имя
+транспорта из списка. Состояния `trying`, `up` и `failed` обозначают начало
+попытки, готовность клиентской Destination и отказ. После запуска роутера
+на первый аутентифицированный NTCP2-пир отводится 90 с, на всю попытку вместе
+со снапшотом и построением туннелей — до 300 с. При отказе клиент закрывает
+попытку и переходит к следующему указанному транспорту.
+
 Сначала validate посредством `scripts/prepare-browser-config.py` без печати
 содержимого; затем установить repository variable и выполнить согласованный
 Pages deployment. Сам по себе деплой новой UI/WASM сборки без variable сохранит

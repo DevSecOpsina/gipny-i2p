@@ -1,34 +1,36 @@
 # Безмостовый browser-I2P транспорт: raw-сокеты в браузере (без forwarder)
 
-Статус: **план** (реализация не начата). Владелец: браузерный I2P-роутер
-(`browser-router/`), общий для `gipny-i2p` (мессенджер) и `i2phone` (софтфон).
-Ревью: big-pickle (free), 2026-12-01.
+**Статус.** В коммите `fafd5b9` реализован транспорт `raw` для Chromium Isolated Web App (IWA).
+В этом режиме браузерный WASM-роутер сам открывает исходящее TCP-соединение
+с NTCP2-пиром I2P. Пир видит IP-адрес клиента. Обычная страница, в том числе
+на GitHub Pages, не получает доступ к Direct Sockets.
 
-## 1. Цель
+## 1. Как работает транспорт
 
-Убрать удалённый forwarder/bridge (`gipny-forwarder` / `i2phone-forwarder`),
-через который сейчас WASM-роутер гоняет NTCP2-байты по WSS/WebRTC. Вместо
-этого роутер сам открывает **raw TCP** к NTCP2-пирам I2P.
+В `browser-config.json` задайте `transport: "raw"`, `snapshot_url` и
+`snapshot_sha256`. Поля `forwarder_url` и `capability` в этом режиме запрещены.
+Роутер выбирает пира по снимку netDb и сам устанавливает с ним соединение.
 
-Точная формулировка доступности: raw-сокеты в браузере существуют **только**
-в двух формах — (а) Direct Sockets в Chromium Isolated Web App, (б) нативный
-companion через native messaging (все браузеры). В **стабильных** Firefox и
-Safari raw TCP/UDP из WebExtension недоступен (`browser.sockets.*` — это
-libdweb-эксперимент Nightly/DevEdition, в релизе его нет). Т.е. «без моста»
-технически достижимо, но это уже не «простая страница», а IWA или
-расширение+нативный companion. Удалённого relay/signalling в цепочке нет;
-локальный companion — это локальный сокет-прокси, а не удалённый мост.
+В Dedicated Worker привязка `gipnyRawSocket` передаёт адрес пира из
+`browser-router/src/socket.rs` адаптеру `WorkerRawSocket`
+(`ui/src/browser-core/networking/raw-sockets.ts`). Адаптер открывает
+`TCPSocket` с `noDelay`, передаёт входящие данные роутеру блоками до 64 КиБ и отводит
+до 128 КиБ под ожидающие записи. На открытие сокета отводится 30 секунд.
+Если API недоступен, соединение завершается ошибкой. Автоматического перехода
+на удалённый мост нет.
 
-## 2. Что меняется (текущая карта)
+## 2. Упаковка приложения
 
-| Слой | Файл | Сейчас | Станет |
-|---|---|---|---|
-| Сокетный слой роутера | `browser-router/src/socket.rs` | `TransportSocket` = `Ws` \| `Rtc`, `create_ws_socket`/`create_rtc_socket`, `BrowserTcpStream` | + `Raw`, `create_raw_socket` (TCP), опц. `UDPSocket` |
-| Коннект/дедлайны | `browser-router/src/network.rs` | 90 s connect, StreamPermit | без изменений логики, новый бэкенд + socket cap |
-| JS-глюк окна/воркера | `ui/src/browser-core/networking/rtc-transport.ts`, `worker.ts`, `client.ts` | WebRTC `MessagePort` + `signal: WebSocket` | новый `raw-sockets.ts` (сокет → byte streams) |
-| Конфиг | `ui/src/browser-core/networking/config.ts`, `scripts/prepare-browser-config.py` | `transport: wss\|webrtc`, обязательны `forwarder_url`+`capability` | + `transport: raw`, `forwarder_url`/`capability` опциональны при `raw` |
-| Упаковка | `ui/vite.browser.config.ts`, `browser.webmanifest` | обычная PWA | IWA (Chromium) / native companion (Firefox, Safari) |
-| i2phone | сборка роутера в i2phone (`build_browser_router.py`) | строит router с патчами, конфиг-карта | наследует `raw`, своя упаковка |
+`ui/vite.browser.config.ts` добавляет разрешения `direct-sockets` и
+`cross-origin-isolated` для `self` в манифест. Команда
+`bash scripts/build-iwa.sh iwa signing-key.pem` собирает браузерный клиент,
+упаковывает `ui/browser-dist` с помощью `gen-bundle` в `iwa/gipny.wbn` и
+подписывает его с помощью `sign-bundle` в `iwa/gipny.swbn`. Без ключа скрипт
+выдаёт только неподписанный пакет для проверки.
+
+Реализован исходящий TCP для NTCP2. UDP для SSU2 и нативный companion для
+Firefox/Safari описаны ниже как варианты развития. Разделы 4–7 сохраняют исходный
+план проекта от 1 декабря 2026 года.
 
 ## 3. Raw-сокеты по браузерам (названия разные, суть одна)
 
@@ -73,7 +75,7 @@ libdweb-эксперимент Nightly/DevEdition, в релизе его нет
 - IWA на десктопе — dev-mode (`#enable-isolated-web-app-dev-mode`) / enterprise
   policy; «нативно как обычный сайт» на всех Chromium — нет.
 
-## 4. Шаги реализации
+## 4. Исходный план реализации
 
 ### Шаг A — Rust: транспорт `raw` (`browser-router/src/socket.rs`)
 

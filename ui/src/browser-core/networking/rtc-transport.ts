@@ -1,5 +1,5 @@
 /** WebRTC carries NTCP2 ciphertext only. Identity, ratchet and profile keys
- * stay in the Worker. No contact-to-contact ICE or automatic WSS fallback. */
+ * stay in the Worker. ICE connects to the configured bridge or router. */
 export type RtcSettings = { iceServers: RTCIceServer[]; iceTransportPolicy: RTCIceTransportPolicy; fixturePrivate: boolean };
 const FRAME = 16 * 1024;
 /** Worker → Window bytes not yet handed to the DataChannel. Identical to the

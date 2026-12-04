@@ -4,13 +4,19 @@ import { optionalCache, whileActive } from './config-cache';
 const CACHE = 'gipny-public-network-v1';
 const LIMIT = 65536;
 type WebRtcPeer = { ntcp2_address: string; signaling_url: string };
-export type RouterConfig = {
+export type Carrier = 'wss' | 'raw' | 'webrtc' | 'webrtc-direct';
+export type CarrierConfig = {
   snapshot_url: string;
   snapshot_sha256: string;
-  transport: 'wss' | 'raw' | 'webrtc' | 'webrtc-direct';
+  transport: Carrier;
   forwarder_url?: string;
   capability?: string;
   webrtc_peers?: WebRtcPeer[];
+};
+export type RouterConfig = Omit<CarrierConfig, 'transport'> & {
+  transport?: Carrier;
+  transports?: Carrier[];
+  webrtc_url?: string;
 };
 export type NetworkConfiguration = { config: RouterConfig; rtc: RtcSettings | null; publicValue: Record<string, unknown> };
 
@@ -32,37 +38,77 @@ function directPeers(value: unknown): WebRtcPeer[] {
   });
 }
 
+function isCarrier(value: unknown): value is Carrier {
+  return value === 'wss' || value === 'webrtc' || value === 'raw' || value === 'webrtc-direct';
+}
+
+function carrierOrder(raw: Record<string, unknown>): Carrier[] {
+  const list = raw.transports === undefined ? [raw.transport ?? 'wss'] : raw.transports;
+  if ((raw.transports !== undefined && raw.transport !== undefined) || !Array.isArray(list) || !list.length
+    || !list.every(isCarrier) || new Set(list).size !== list.length) throw new Error('Invalid browser transports');
+  if (raw.webrtc_peers !== undefined && !list.includes('webrtc-direct')) {
+    return list.map(name => name === 'webrtc' ? 'webrtc-direct' : name);
+  }
+  return [...list];
+}
+
+function forwarderUrl(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 4096) throw new Error('Invalid forwarder URL');
+  const url = new URL(value);
+  if ((url.protocol !== 'wss:' && !(url.protocol === 'ws:' && loopback(url))) || url.username || url.password || url.hash || url.search) throw new Error('Invalid forwarder URL');
+  return value;
+}
+
+/** Only the selected route and its own authentication fields cross into WASM. */
+export function configuredCarriers(config: RouterConfig): CarrierConfig[] {
+  const order = config.transports ?? [config.transport ?? 'wss'];
+  const snapshot = { snapshot_url: config.snapshot_url, snapshot_sha256: config.snapshot_sha256 };
+  const carriers: CarrierConfig[] = [];
+  for (const transport of order) {
+    if (transport === 'raw') carriers.push({ ...snapshot, transport });
+    else if (transport === 'webrtc-direct') {
+      if (config.webrtc_peers) carriers.push({ ...snapshot, transport, webrtc_peers: config.webrtc_peers });
+    } else if (transport === 'webrtc' || transport === 'wss') {
+      const url = transport === 'wss' ? config.forwarder_url
+        : config.webrtc_url ?? (order.includes('wss') ? undefined : config.forwarder_url);
+      if (url) carriers.push({ ...snapshot, transport, forwarder_url: url, capability: config.capability });
+    }
+  }
+  return carriers;
+}
+
 /** This cache holds the public deployment configuration, never profile data. */
 export function validateNetworkConfiguration(value: unknown): NetworkConfiguration {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid browser configuration');
   const raw = value as Record<string, unknown>;
-  const direct = raw.transport === 'webrtc-direct' || (raw.transport === 'webrtc' && raw.webrtc_peers !== undefined);
-  const transport = direct ? 'webrtc-direct' : raw.transport ?? 'wss';
-  if (transport !== 'wss' && transport !== 'webrtc' && transport !== 'raw' && transport !== 'webrtc-direct') throw new Error('Invalid browser transport');
+  const order = carrierOrder(raw);
+  const ordered = raw.transports !== undefined;
   if (typeof raw.snapshot_url !== 'string' || raw.snapshot_url.length > 4096 || typeof raw.snapshot_sha256 !== 'string') throw new Error('Invalid browser network configuration');
-  const config: RouterConfig = { transport, snapshot_url: raw.snapshot_url, snapshot_sha256: raw.snapshot_sha256 };
+  const config: RouterConfig = { snapshot_url: raw.snapshot_url, snapshot_sha256: raw.snapshot_sha256,
+    ...(ordered ? { transports: order } : { transport: order[0]! }) };
   const snapshot = new URL(config.snapshot_url);
   if ((snapshot.protocol !== 'https:' && !(snapshot.protocol === 'http:' && loopback(snapshot))) || snapshot.username || snapshot.password || snapshot.hash) throw new Error('Invalid snapshot URL');
   if (!/^[0-9a-f]{64}$/i.test(config.snapshot_sha256)) throw new Error('Invalid network configuration digest');
 
-  if (!direct && raw.webrtc_peers !== undefined) throw new Error('WebRTC peers require WebRTC transport');
-  if (direct) {
-    if (raw.forwarder_url !== undefined || raw.capability !== undefined) throw new Error('Direct WebRTC peers cannot be combined with a forwarder or capability');
+  if (raw.webrtc_peers !== undefined || (!ordered && order.includes('webrtc-direct'))) {
+    if (!order.includes('webrtc-direct')) throw new Error('WebRTC peers require direct WebRTC transport');
     config.webrtc_peers = directPeers(raw.webrtc_peers);
-  } else if (transport === 'raw') {
-    // Direct Sockets: the browser opens TCP itself, so a forwarder or
-    // capability would be silently ignored. Reject them explicitly.
-    if (raw.forwarder_url !== undefined || raw.capability !== undefined) throw new Error('raw transport must not configure a forwarder or capability');
-  } else {
-    if (typeof raw.forwarder_url !== 'string' || (raw.forwarder_url as string).length > 4096
-      || typeof raw.capability !== 'string' || (raw.capability as string).length > 4096) throw new Error('Invalid browser network configuration');
-    config.forwarder_url = raw.forwarder_url as string;
-    config.capability = raw.capability as string;
-    const forwarder = new URL(config.forwarder_url!);
-    if ((forwarder.protocol !== 'wss:' && !(forwarder.protocol === 'ws:' && loopback(forwarder))) || forwarder.username || forwarder.password || forwarder.hash || forwarder.search) throw new Error('Invalid forwarder URL');
-    if (!/^[A-Za-z0-9_-]{43}$/.test(config.capability!)) throw new Error('Invalid network configuration capability token');
   }
-  const rtc = transport === 'webrtc' || direct ? rtcSettings(raw, direct ? 'all' : 'relay') : null;
+  const forwarded = order.includes('wss') || order.includes('webrtc');
+  if (raw.webrtc_url !== undefined) {
+    if (!ordered || !order.includes('webrtc') || (!order.includes('wss') && raw.forwarder_url !== undefined)) throw new Error('Unexpected WebRTC forwarder URL');
+    config.webrtc_url = forwarderUrl(raw.webrtc_url);
+  }
+  if (raw.forwarder_url !== undefined || (!ordered && forwarded)) {
+    if (!forwarded) throw new Error('Unexpected forwarder URL');
+    config.forwarder_url = forwarderUrl(raw.forwarder_url);
+  }
+  if (config.forwarder_url || config.webrtc_url || raw.capability !== undefined) {
+    if (!forwarded || typeof raw.capability !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(raw.capability)) throw new Error('Invalid network configuration capability token');
+    config.capability = raw.capability;
+  }
+  const forwardedRtc = configuredCarriers(config).some(carrier => carrier.transport === 'webrtc');
+  const rtc = forwardedRtc || config.webrtc_peers ? rtcSettings(raw, forwardedRtc ? 'relay' : 'all') : null;
   const publicValue: Record<string, unknown> = { ...config };
   if (rtc) {
     publicValue.rtc_ice_policy = rtc.iceTransportPolicy;

@@ -1,10 +1,12 @@
-import type { BrowserBackend, RelayInfo, UnlistenFn } from '../app/api';
+import type { BootStatus, BrowserBackend, RelayInfo, UnlistenFn } from '../app/api';
 import { saveBrowserAttachment } from '../features/files/browser-download';
 import { forgetBrowserFiles, registerBrowserFile, selectedBrowserFile } from '../features/files/browser-files';
 import { enrollBrowserPasskey, unlockBrowserPasskey } from './authorization/passkeys';
 import { RtcBridge, type RtcSettings } from './networking/rtc-transport';
-import { loadNetworkConfiguration, type RouterConfig } from './networking/config';
-import { StartupTimings } from './networking/startup';
+import { configuredCarriers, loadNetworkConfiguration, type Carrier, type RouterConfig } from './networking/config';
+import { StartupTimings, type CarrierBootStatus } from './networking/startup';
+import { scriptURL } from './script-url';
+import routerWorkerURL from './worker.ts?worker&url';
 
 type QuickTickets = { pin: number[] | null; passkeys: [number[], number[]][] };
 type Pending = { resolve(value: unknown): void; reject(error: Error): void; command: string };
@@ -27,6 +29,7 @@ export class BrowserCoreClient implements BrowserBackend {
   }
   private reconnectAfterOpen = false;
   private rtc: RtcBridge | null = null;
+  private activeCarrier: Carrier | null = null;
   private rtcConfig: RtcSettings | null = null;
   private generation = 0;
   private locking = false;
@@ -55,18 +58,27 @@ export class BrowserCoreClient implements BrowserBackend {
       .then(loaded => { this.active(generation); this.timings.mark('config_loaded'); return loaded; });
     const configured = Promise.all([workerReady, loading]).then(async ([, loaded]) => {
       this.active(generation);
-      this.config = loaded?.config ?? null;
+      const config = loaded?.config ?? null;
+      if (JSON.stringify(config) !== JSON.stringify(this.config)) {
+        this.activeCarrier = config?.transport ?? null;
+        this.rtc?.close();
+      }
+      this.config = config;
       const rtc = loaded?.rtc ?? null;
       if (JSON.stringify(rtc) !== JSON.stringify(this.rtcConfig)) {
         this.rtc?.close();
         this.rtcConfig = rtc;
         this.rtc = rtc ? new RtcBridge(rtc) : null;
       }
-      await this.send('init', { config: this.config });
+      await this.initWorker();
       this.active(generation); this.timings.mark('configured');
     }).finally(() => { if (this.configAbort === abort) this.configAbort = null; });
     this.configured = configured;
     return configured;
+  }
+  private initWorker(): Promise<unknown> {
+    // RTC signaling and DataChannels live in the Window, raw sockets in the worker.
+    return this.send('init', { config: this.config, rtc_available: typeof RTCPeerConnection === 'function' && typeof WebSocket === 'function' });
   }
   private ensureWorker(): Promise<unknown> {
     if (this.disposed) throw new Error('Browser page closed');
@@ -74,7 +86,7 @@ export class BrowserCoreClient implements BrowserBackend {
     if (this.init) return this.init;
     // The worker checks its own WASM API and initialization result. Window's
     // WebAssembly availability is not a capability check for another realm.
-    const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'gipny-core' });
+    const worker = new Worker(scriptURL(new URL(routerWorkerURL, document.baseURI)), { type: 'module', name: 'gipny-core' });
     this.worker = worker;
     this.rtc = this.rtcConfig ? new RtcBridge(this.rtcConfig) : null;
     worker.onmessage = (event: MessageEvent): void => {
@@ -85,11 +97,12 @@ export class BrowserCoreClient implements BrowserBackend {
         const protocol = event.data.protocol;
         try {
           if (!port || !this.rtc || typeof endpoint !== 'string' || endpoint.length > 8192) throw new Error('Invalid RTC request');
-          if (this.config?.transport === 'webrtc-direct') {
-            if (protocol !== '' || !this.config.webrtc_peers?.some(peer => peer.signaling_url === endpoint)) throw new Error('Unexpected WebRTC peer');
+          const route = this.config && configuredCarriers(this.config).find(carrier => carrier.transport === this.activeCarrier);
+          if (route?.transport === 'webrtc-direct') {
+            if (protocol !== '' || !route.webrtc_peers?.some(peer => peer.signaling_url === endpoint)) throw new Error('Unexpected WebRTC peer');
           } else {
-            if (this.config?.transport !== 'webrtc' || protocol !== `gipny.ntcp2.v1.${this.config.capability}`) throw new Error('Invalid forwarder protocol');
-            const url = new URL(endpoint), configured = new URL(this.config.forwarder_url!);
+            if (route?.transport !== 'webrtc' || protocol !== `gipny.ntcp2.v1.${route.capability}`) throw new Error('Invalid forwarder protocol');
+            const url = new URL(endpoint), configured = new URL(route.forwarder_url!);
             url.searchParams.delete('target'); configured.searchParams.delete('target');
             if (url.href !== configured.href) throw new Error('Unexpected RTC endpoint');
           }
@@ -99,6 +112,13 @@ export class BrowserCoreClient implements BrowserBackend {
       }
       const response = event.data as { id?: number; result?: unknown; error?: string; event?: string; payload?: unknown };
       if (response.event) {
+        if (response.event === 'boot_status') {
+          const status = response.payload as BootStatus | CarrierBootStatus;
+          if (status.stage === 'carrier' && status.state !== 'up') {
+            this.rtc?.close();
+            this.activeCarrier = status.state === 'trying' ? status.detail : null;
+          }
+        }
         if (response.event === 'browser_fault') {
           this.terminate(String(response.payload));
           window.dispatchEvent(new CustomEvent('gipny-browser-locked', { detail: response.payload }));
@@ -120,7 +140,7 @@ export class BrowserCoreClient implements BrowserBackend {
       this.terminate('The browser core stopped; unlock the profile to recover');
       if (wasUnlocked) window.dispatchEvent(new Event('gipny-browser-locked'));
     };
-    this.init = this.send('init', { config: this.config }).then(value => {
+    this.init = this.initWorker().then(value => {
       if (this.worker === worker) this.timings.mark('worker_wasm_ready');
       return value;
     }).catch(error => {
@@ -254,7 +274,7 @@ export class BrowserCoreClient implements BrowserBackend {
   terminate(message = 'Profile locked'): void {
     this.generation++; this.locking = false;
     this.configAbort?.abort(); this.configAbort = null; this.configured = null;
-    this.config = null; this.rtcConfig = null;
+    this.config = null; this.rtcConfig = null; this.activeCarrier = null;
     this.timings.reset();
     this.rtc?.close(); this.rtc = null;
     this.worker?.terminate(); this.worker = null; this.init = null;
@@ -272,6 +292,7 @@ export class BrowserCoreClient implements BrowserBackend {
     } finally { prf.fill(0); result.prf.fill(0); }
   }
   async reconnect(): Promise<void> {
+    if (document.hidden) return;
     if (!this.unlocked) {
       // Config can finish offline while the user is still on the sign-in screen.
       if (this.worker && !this.locking) this.reconnectAfterOpen = true;
@@ -279,11 +300,11 @@ export class BrowserCoreClient implements BrowserBackend {
     }
     const generation = this.generation;
     const info = await this.invoke<RelayInfo>('get_relay_info');
-    if (!this.unlocked || generation !== this.generation ||
+    if (document.hidden || !this.unlocked || generation !== this.generation ||
         (info.hosted.state !== 'failed' && info.hosted.state !== 'unconfigured')) return;
     if (!this.configAbort) this.configured = null;
     await this.configure();
-    if (!this.unlocked || generation !== this.generation) return;
+    if (document.hidden || !this.unlocked || generation !== this.generation) return;
     await this.invoke('retry_network');
   }
   async unlockPasskey(profile: string, totpCode?: string, screenOnly = false): Promise<void> {

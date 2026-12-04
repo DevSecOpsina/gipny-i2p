@@ -8,26 +8,21 @@ import { build } from 'vite';
 import { Window } from 'happy-dom';
 
 const dir = await mkdtemp(join(tmpdir(), 'gipny-startup-'));
-await build({ configFile: false, logLevel: 'silent', plugins: [{
-  name: 'unit-worker-boundary', enforce: 'pre',
-  transform(source, id) {
-    if (!id.replaceAll('\\', '/').endsWith('/src/browser-core/client.ts')) return;
-    // WorkerFixture owns this unit-test boundary. Do not bundle the real WASM
-    // worker on native CI, where no generated pkg exists. Production worker
-    // emission and initialization are covered by worker-startup.test.mjs.
-    const workerUrl = "new URL('./worker.ts', import.meta.url)";
-    assert.equal(source.split(workerUrl).length - 1, 1, 'the worker fixture must replace exactly one module URL');
-    return source.replace(workerUrl, "'fixture:worker'");
-  },
-}], build: {
+await build({ configFile: false, logLevel: 'silent', resolve: { alias: {
+  // Native CI has no generated WASM package. Exercise the real entry point
+  // with WorkerFixture and without mounting the unrelated application views.
+  './worker.ts?worker&url': 'data:text/javascript,export default "/assets/fixture-worker.js"',
+  './main': 'data:text/javascript,export {}',
+  './features/native-handoff': 'data:text/javascript,export function installNativeHandoff() {}',
+} }, build: {
   outDir: dir, emptyOutDir: false,
-  lib: { entry: 'tests/startup-entry.ts', formats: ['es'], fileName: () => 'entry.mjs' },
+  lib: { entry: { entry: 'tests/startup-entry.ts', page: 'src/browser-main.ts' }, formats: ['es'], fileName: (_, name) => `${name}.mjs` },
 } });
 const win = new Window({ url: 'https://app.example.test/browser.html' });
 for (const key of ['window', 'document', 'navigator', 'Event', 'CustomEvent']) {
   Object.defineProperty(globalThis, key, { value: key === 'window' ? win : win[key], configurable: true });
 }
-const { BrowserCoreClient, PublicPrewarm, loadNetworkConfiguration, initializeWorkerWasm, ToastLayer, toastLifetime } = await import(pathToFileURL(join(dir, 'entry.mjs')));
+const { BrowserCoreClient, scriptURL, PublicPrewarm, availableCarriers, startCarriers, validateNetworkConfiguration, loadNetworkConfiguration, initializeWorkerWasm, ToastLayer, toastLifetime } = await import(pathToFileURL(join(dir, 'entry.mjs')));
 const originalFetch = globalThis.fetch;
 const config = { snapshot_url: 'https://seeds.example.test/current.tar.gz', snapshot_sha256: 'a'.repeat(64), forwarder_url: 'wss://bridge.example.test/stream', capability: 'b'.repeat(43) };
 const deferred = () => { let resolve, reject; const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; }); return { promise, resolve, reject }; };
@@ -49,6 +44,72 @@ class WorkerFixture {
 }
 globalThis.Worker = WorkerFixture;
 after(async () => { globalThis.fetch = originalFetch; await win.happyDOM.abort(); await rm(dir, { recursive: true, force: true }); });
+
+test('script URLs pass through without Trusted Types', () => {
+  const url = new URL('assets/worker.js', document.baseURI);
+  assert.equal(scriptURL(url), url);
+});
+
+test('browser entry point', async t => {
+  let creations = 0;
+  class TrustedURL {
+    constructor(value) { this.value = value; }
+  }
+  win.trustedTypes = {
+    createPolicy(name, rules) {
+      assert.equal(name, 'gipny-script-urls');
+      assert.equal(++creations, 1);
+      return { createScriptURL: value => new TrustedURL(rules.createScriptURL(value)) };
+    },
+  };
+  t.after(() => { delete win.trustedTypes; });
+  const worker = t.mock.method(globalThis, 'Worker', WorkerFixture);
+  const register = t.mock.fn();
+  t.mock.getter(navigator, 'userAgent', () => 'Chromium');
+  Object.defineProperty(navigator, 'serviceWorker', { value: { register }, configurable: true });
+  t.after(() => { delete navigator.serviceWorker; });
+  globalThis.fetch = async () => new Response(null, { status: 404 });
+  await import(pathToFileURL(join(dir, 'page.mjs')));
+  await globalThis.__gipnyClient.configure();
+
+  await t.test('one same-origin policy supplies trusted objects to the worker and service worker', () => {
+    for (const input of ['https://other.test/worker.js', 'https://app.example.test:444/worker.js', 'data:text/javascript,1']) {
+      assert.throws(() => scriptURL(new URL(input)), TypeError);
+    }
+    assert.deepEqual(worker.mock.calls.map(call => call.arguments), [
+      [new TrustedURL('https://app.example.test/assets/fixture-worker.js'), { type: 'module', name: 'gipny-core' }],
+    ]);
+    assert.deepEqual(register.mock.calls.map(call => call.arguments), [
+      [new TrustedURL('https://app.example.test/browser-sw.js'), { scope: './' }],
+    ]);
+    assert.equal(creations, 1);
+  });
+
+  await t.test('visible, online and persisted pageshow share a two-second reconnect interval', t => {
+    const reconnect = t.mock.method(globalThis.__gipnyClient, 'reconnect', async () => {});
+    const reload = t.mock.method(win.location, 'reload', () => {});
+    let now = 0, visible = false;
+    t.mock.method(performance, 'now', () => now);
+    t.mock.getter(document, 'visibilityState', () => visible ? 'visible' : 'hidden');
+    const visibility = () => document.dispatchEvent(new win.Event('visibilitychange'));
+    const online = () => win.dispatchEvent(new win.Event('online'));
+    const show = persisted => win.dispatchEvent(Object.assign(new win.Event('pageshow'), { persisted }));
+    visibility(); online(); show(true);
+    assert.equal(reconnect.mock.callCount(), 0);
+    visible = true;
+    show(false);
+    assert.equal(reconnect.mock.callCount(), 0);
+    visibility(); show(true); online();
+    assert.equal(reconnect.mock.callCount(), 1);
+    now = 1999; visibility();
+    assert.equal(reconnect.mock.callCount(), 1);
+    now = 2000; show(true);
+    assert.equal(reconnect.mock.callCount(), 2);
+    now = 4000; online();
+    assert.equal(reconnect.mock.callCount(), 3);
+    assert.equal(reload.mock.callCount(), 3);
+  });
+});
 
 test('profile list and worker initialization proceed while config waits; unlock waits for the config barrier', async () => {
   const request = deferred(); globalThis.fetch = () => request.promise;
@@ -113,6 +174,30 @@ test('an online event during sign-in recovers a missing configuration after unlo
     const configured = messages.findIndex(row => row.command === 'init' && row.args?.config?.capability);
     assert.ok(configured > unlock && messages.findIndex(row => row.command === 'retry_network') > configured);
     assert.equal(messages.filter(row => row.command === 'retry_network').length, 1);
+  } finally { client.terminate(); }
+});
+
+test('hiding the page during a configuration refresh suppresses the network retry', async t => {
+  const client = new BrowserCoreClient();
+  const refresh = deferred();
+  let hidden = false;
+  t.mock.getter(document, 'hidden', () => hidden);
+  globalThis.fetch = async () => new Response(null, { status: 404 });
+  try {
+    await client.invoke('vault_unlock', { profile: 'Alice', pass: 'test' });
+    const loading = deferred();
+    globalThis.fetch = () => { loading.resolve(); return refresh.promise; };
+    const retry = client.reconnect();
+    await loading.promise;
+    hidden = true;
+    refresh.resolve(new Response(JSON.stringify(config)));
+    await retry;
+    const messages = WorkerFixture.all.at(-1).messages;
+    assert.ok(!messages.some(row => row.command === 'retry_network'));
+    hidden = false;
+    globalThis.fetch = async () => new Response(JSON.stringify(config));
+    await client.reconnect();
+    assert.equal(messages.at(-1).command, 'retry_network');
   } finally { client.terminate(); }
 });
 
@@ -324,6 +409,98 @@ test('direct WebRTC config round-trips through the public cache and rejects ambi
   ]) assert.equal(await load({ ...directConfig, ...extra }), null);
 });
 
+const orderedConfig = { ...config, transports: ['raw', 'webrtc', 'wss'],
+  webrtc_url: 'wss://bridge.example.test/rtc', rtc_ice_policy: 'all' };
+
+test('ordered transports survive cache validation and reject duplicates, unknown names and ambiguity', () => {
+  const parsed = validateNetworkConfiguration(orderedConfig);
+  assert.deepEqual(parsed.config.transports, ['raw', 'webrtc', 'wss']);
+  assert.deepEqual(validateNetworkConfiguration(parsed.publicValue), parsed);
+  const { transport, ...fields } = directConfig;
+  assert.deepEqual(availableCarriers(validateNetworkConfiguration({ ...fields, transports: [transport] }).config, true),
+    availableCarriers(validateNetworkConfiguration(directConfig).config, true));
+  for (const transports of [[], ['raw', 'raw'], ['raw', 'unknown'], [null], 'raw']) {
+    assert.throws(() => validateNetworkConfiguration({ ...orderedConfig, transports }));
+  }
+  for (const extra of [{ transport: 'raw' }, { webrtc_url: 'https://bridge.example.test' },
+    { webrtc_url: 'wss://bridge.example.test/rtc?token=secret' }, { capability: 'bad' }]) {
+    assert.throws(() => validateNetworkConfiguration({ ...orderedConfig, ...extra }));
+  }
+});
+
+test('the worker skips absent Direct Sockets and missing services and isolates each route', t => {
+  const value = { ...orderedConfig, transports: ['raw', 'webrtc-direct', 'webrtc', 'wss'], webrtc_peers: [directPeer] };
+  const routes = deployment => availableCarriers(validateNetworkConfiguration(deployment).config, true);
+  const names = deployment => routes(deployment).map(route => route.transport);
+  const snapshot = { snapshot_url: config.snapshot_url, snapshot_sha256: config.snapshot_sha256 };
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'TCPSocket');
+  t.after(() => { if (original) Object.defineProperty(globalThis, 'TCPSocket', original); else delete globalThis.TCPSocket; });
+  Object.defineProperty(globalThis, 'TCPSocket', { configurable: true, value: undefined });
+  assert.deepEqual(names(value), ['webrtc-direct', 'webrtc', 'wss']);
+  assert.deepEqual(availableCarriers(validateNetworkConfiguration(value).config, false).map(route => route.transport), ['wss']);
+  assert.deepEqual(names({ ...value, webrtc_url: undefined }), ['webrtc-direct', 'wss']);
+  assert.deepEqual(names({ ...value, forwarder_url: undefined }), ['webrtc-direct', 'webrtc']);
+  assert.deepEqual(names({ ...snapshot, transports: value.transports }), []);
+  assert.deepEqual(names({ ...snapshot, transport: 'raw' }), []);
+  Object.defineProperty(globalThis, 'TCPSocket', { configurable: true, value: class {} });
+  assert.deepEqual(routes(value), [
+    { ...snapshot, transport: 'raw' },
+    { ...snapshot, transport: 'webrtc-direct', webrtc_peers: [directPeer] },
+    { ...snapshot, transport: 'webrtc', forwarder_url: value.webrtc_url, capability: config.capability },
+    { ...snapshot, transport: 'wss', forwarder_url: config.forwarder_url, capability: config.capability },
+  ]);
+});
+
+test('a timed-out carrier cannot report late readiness or displace the second carrier', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const carriers = availableCarriers(validateNetworkConfiguration(orderedConfig).config, true);
+  const events = [], progress = [], second = deferred();
+  const result = startCarriers(carriers, () => true, (carrier, current) => {
+    if (carrier.transport === 'wss') return second.promise;
+    return new Promise((resolve, reject) => {
+      setTimeout(() => reject(Error('no connected NTCP2 peer before deadline')), 50);
+      setTimeout(() => {
+        if (current()) progress.push('late ready');
+        resolve({ name: 'expired' });
+      }, 100);
+    });
+  }, ({ detail, state }) => events.push([detail, state]));
+  assert.deepEqual(events, [['webrtc', 'trying']]);
+  t.mock.timers.tick(50);
+  await Promise.resolve();
+  assert.deepEqual(events, [['webrtc', 'trying'], ['webrtc', 'failed'], ['wss', 'trying']]);
+  t.mock.timers.tick(50);
+  second.resolve({ name: 'winner' });
+  assert.equal((await result).name, 'winner');
+  assert.deepEqual(progress, []);
+  assert.deepEqual(events.at(-1), ['wss', 'up']);
+});
+
+test('connection failure advances immediately and exhaustion reports each attempted carrier once', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const carriers = availableCarriers(validateNetworkConfiguration(orderedConfig).config, true);
+  const events = [];
+  const result = startCarriers(carriers, () => true, carrier => {
+    if (carrier.transport === 'webrtc') throw Error('connection refused');
+    return new Promise((_, reject) => setTimeout(() => reject(Error('timeout')), 50));
+  }, ({ detail, state }) => events.push([detail, state]));
+  assert.deepEqual(events, [['webrtc', 'trying'], ['webrtc', 'failed'], ['wss', 'trying']]);
+  t.mock.timers.tick(50);
+  await assert.rejects(result, /All configured browser transports failed/);
+  assert.deepEqual(events.at(-1), ['wss', 'failed']);
+});
+
+test('a profile lock releases a late network without starting the relay or another carrier', async () => {
+  const first = deferred(), events = [];
+  let active = true;
+  const result = startCarriers(availableCarriers(validateNetworkConfiguration(orderedConfig).config, true),
+    () => active, () => first.promise, ({ detail, state }) => events.push([detail, state]));
+  active = false;
+  first.resolve({ close() { events.push('closed'); }, free() { events.push('freed'); } });
+  assert.equal(await result, null);
+  assert.deepEqual(events, [['webrtc', 'trying'], 'closed', 'freed']);
+});
+
 test('RTC dials enforce the configured endpoint and keep direct data independent of signaling', async () => {
   const sockets = [], peers = [];
   const originalPeer = globalThis.RTCPeerConnection, originalSocket = globalThis.WebSocket;
@@ -350,8 +527,9 @@ test('RTC dials enforce the configured endpoint and keep direct data independent
   };
   const fakePort = () => ({ packets: [], postMessage(packet) { this.packets.push(packet); }, close() { this.closed = true; } });
   try {
-    for (const direct of [true, false]) {
-      const deployment = direct ? directConfig : { ...config, transport: 'webrtc', rtc_ice_policy: 'all' };
+    for (const deployment of [directConfig, { ...config, transport: 'webrtc', rtc_ice_policy: 'all' },
+      { ...orderedConfig, transports: ['webrtc-direct', 'webrtc', 'wss'], webrtc_peers: [directPeer] }]) {
+      const direct = deployment === directConfig;
       globalThis.fetch = async () => new Response(JSON.stringify(deployment));
       const client = new BrowserCoreClient();
       try {
@@ -362,8 +540,20 @@ test('RTC dials enforce the configured endpoint and keep direct data independent
           worker.onmessage({ data: { event: 'rtc_connect', endpoint, protocol }, ports: [port] });
           return port;
         };
-        const endpoint = direct ? directPeer.signaling_url : config.forwarder_url + '?target=8.8.8.8%3A12345';
+        const endpoint = direct ? directPeer.signaling_url : (deployment.webrtc_url ?? config.forwarder_url) + '?target=8.8.8.8%3A12345';
         const protocol = direct ? '' : 'gipny.ntcp2.v1.' + config.capability;
+        const status = (detail, state) => worker.onmessage({ data: { event: 'boot_status', payload: { stage: 'carrier', detail, state } } });
+        if (deployment.transports) {
+          status('webrtc-direct', 'trying');
+          assert.equal(connect(endpoint, protocol).closed, true);
+          const directPort = connect(directPeer.signaling_url, '');
+          assert.ok(!directPort.closed);
+          status('webrtc-direct', 'failed');
+          assert.ok(directPort.closed);
+          status('webrtc', 'trying');
+          assert.equal(connect(directPeer.signaling_url, '').closed, true);
+          assert.equal(connect(config.forwarder_url, protocol).closed, true);
+        }
         assert.equal(connect(endpoint, direct ? 'wrong' : '').closed, true);
         assert.equal(connect('wss://other.example.test/signal', protocol).closed, true);
         if (direct) assert.equal(connect(endpoint + '?target=other', protocol).closed, true);

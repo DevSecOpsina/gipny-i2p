@@ -12,7 +12,8 @@ use std::sync::{
 };
 
 use emissary_core::{
-    crypto::base64_encode, router::RouterBuilder, runtime::Runtime, ClientIdentity, ClientSession,
+    crypto::base64_encode, events::Event, router::RouterBuilder, runtime::Runtime, ClientIdentity,
+    ClientSession,
 };
 use futures::{
     channel::oneshot,
@@ -37,8 +38,25 @@ pub const MAX_CONCURRENT_STREAMS: usize = 16;
 pub const MAX_ACCEPT_STREAMS: usize = 8;
 pub const STARTUP_DEADLINE_MS: u32 = 300_000;
 pub const CONNECT_DEADLINE_MS: u32 = 90_000;
+const CARRIER_PEER_DEADLINE_MS: u32 = CONNECT_DEADLINE_MS;
 pub const READ_TIMEOUT_MS: u32 = 120_000;
 pub const WRITE_TIMEOUT_MS: u32 = 60_000;
+
+// Once an authenticated NTCP2 peer answers, tunnel building gets the rest
+// of the existing startup budget, even if that first peer later disconnects.
+fn check_first_peer(
+    deadline: &mut Option<web_time::Instant>,
+    connected: bool,
+    now: web_time::Instant,
+) -> Result<(), &'static str> {
+    if deadline.is_some_and(|end| now >= end) {
+        return Err("no connected NTCP2 peer before deadline");
+    }
+    if connected {
+        *deadline = None;
+    }
+    Ok(())
+}
 
 fn bincode_options() -> impl bincode::Options {
     use bincode::Options;
@@ -477,7 +495,7 @@ impl BrowserNetwork {
                 "active",
                 "Verifying peer signatures and initializing router",
             );
-            let (router, _events, local_info) =
+            let (router, mut events, local_info) =
                 RouterBuilder::<BrowserRuntime>::new(client_config(snapshot.routers))
                     .with_storage(live)
                     .build()
@@ -514,8 +532,22 @@ impl BrowserNetwork {
             );
             let creating = client_handle.create(&identity);
             futures::pin_mut!(creating);
+            let mut peer_deadline = Some(
+                web_time::Instant::now()
+                    + std::time::Duration::from_millis(CARRIER_PEER_DEADLINE_MS.into()),
+            );
             let mut previous = None;
             let session = loop {
+                let mut connected = false;
+                while let Some(event) = events.router_status() {
+                    if let Event::RouterStatus { transport, .. } = event {
+                        connected |= transport.num_connected_routers > 0;
+                    }
+                }
+                check_first_peer(&mut peer_deadline, connected, web_time::Instant::now())?;
+                if cancellation_token.is_cancelled() {
+                    return Err("router stopped during startup".into());
+                }
                 // These are router pool gauges, not a fabricated percentage or
                 // a promise that the application destination is ready yet.
                 let metrics = crate::metrics::metrics_snapshot();
@@ -607,7 +639,7 @@ impl BrowserNetwork {
                 session: Mutex::new(Some(Arc::new(session))),
                 scope: Mutex::new(Some(scope)),
                 cancellation_source,
-                cancellation_token,
+                cancellation_token: cancellation_token.clone(),
                 fatal_error,
                 active_streams: Arc::new(AtomicUsize::new(0)),
                 active_accepts: Arc::new(AtomicUsize::new(0)),
@@ -964,6 +996,20 @@ mod tests {
     use super::*;
     use wasm_bindgen_futures::JsFuture;
     use wasm_bindgen_test::*;
+
+    #[wasm_bindgen_test]
+    fn first_peer_deadline_stops_a_silent_carrier_and_leaves_time_for_tunnels() {
+        let now = web_time::Instant::now();
+        let end = now + std::time::Duration::from_millis(CARRIER_PEER_DEADLINE_MS.into());
+        let mut silent = Some(end);
+        assert!(check_first_peer(&mut silent, false, now).is_ok());
+        assert!(check_first_peer(&mut silent, false, end).is_err());
+        assert!(check_first_peer(&mut silent, true, end).is_err());
+
+        let mut answered = Some(end);
+        assert!(check_first_peer(&mut answered, true, now).is_ok());
+        assert!(check_first_peer(&mut answered, false, end).is_ok());
+    }
 
     #[wasm_bindgen_test]
     async fn close_cancels_pending_read_and_releases_pipe_before_js_wrapper_is_freed() {

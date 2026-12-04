@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -163,6 +163,37 @@ test('closing the scanner before camera permission resolves releases the late st
     assert.equal(stopped, 1); assert.equal(scanner.video.srcObject, null);
     assert.equal(scanner.worker, null); assert.equal(scanner.frame, null); assert.equal(callbacks, 0);
   } finally { if (descriptor) Object.defineProperty(navigator, 'mediaDevices', descriptor); else delete navigator.mediaDevices; }
+});
+
+test('the QR scanner starts the emitted worker with a trusted script URL', async t => {
+  let workerURL;
+  win.trustedTypes = {
+    createPolicy: (_, rules) => ({ createScriptURL: value => ({ trusted: rules.createScriptURL(value) }) }),
+  };
+  globalThis.Worker = class {
+    constructor(url) { workerURL = url; }
+    terminate() {}
+  };
+  globalThis.OffscreenCanvas = class {};
+  globalThis.createImageBitmap = () => assert.fail('no frame requested');
+  t.after(() => {
+    delete win.trustedTypes; delete globalThis.Worker; delete globalThis.OffscreenCanvas; delete globalThis.createImageBitmap;
+  });
+  const descriptor = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+    getUserMedia: async () => ({ getTracks: () => [] }),
+  } });
+  t.after(() => { if (descriptor) Object.defineProperty(navigator, 'mediaDevices', descriptor); else delete navigator.mediaDevices; });
+  const scanner = new ui.QrScanner(assert.fail, assert.fail);
+  Object.defineProperty(scanner.video, 'srcObject', { configurable: true, writable: true, value: null });
+  scanner.video.play = async () => {};
+  try {
+    await scanner.start();
+    const url = new URL(workerURL.trusted);
+    assert.equal(url.origin, win.location.origin);
+    assert.match(url.pathname, /\/qr-worker-[^/]+\.js$/);
+    await access(join(dir, url.pathname));
+  } finally { scanner.stop(); }
 });
 
 test('closing while video.play waits does not start the decoder after playback resolves', async () => {

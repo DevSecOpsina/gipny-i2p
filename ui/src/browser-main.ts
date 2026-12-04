@@ -1,5 +1,6 @@
 import { configureBrowserBackend } from './app/api';
 import { BrowserCoreClient } from './browser-core/client';
+import { scriptURL } from './browser-core/script-url';
 import { clearBrowserFiles } from './features/files/browser-files';
 
 const client = new BrowserCoreClient();
@@ -8,9 +9,23 @@ Object.defineProperty(globalThis, '__gipnyClient', { value: client, configurable
 // UI, configuration and the fresh worker's JS/WASM load concurrently. Profile
 // commands that need networking wait on the client's configuration barrier.
 void client.prepare().catch(() => { /* The ordinary auth path reports failures. */ });
-window.addEventListener('online', () => { void client.reconnect().catch(() => {}); });
+let lastReconnect = -Infinity;
+function reconnectIfVisible(): void {
+  if (document.visibilityState !== 'visible') return;
+  const now = performance.now();
+  if (now - lastReconnect < 2000) return;
+  lastReconnect = now;
+  void client.reconnect().catch(() => {});
+}
+document.addEventListener('visibilitychange', reconnectIfVisible);
+window.addEventListener('online', reconnectIfVisible);
 window.addEventListener('pagehide', () => { client.dispose(); clearBrowserFiles(); document.getElementById('app')?.replaceChildren(); });
-window.addEventListener('pageshow', event => { if (event.persisted) window.dispatchEvent(new Event('gipny-browser-locked')); });
+window.addEventListener('pageshow', event => {
+  if (event.persisted) {
+    reconnectIfVisible();
+    window.dispatchEvent(new Event('gipny-browser-locked'));
+  }
+});
 window.addEventListener('gipny-browser-locked', () => { window.location.reload(); });
 // The shared authentication/settings views call these after a user gesture,
 // which WebAuthn requires. No key or PRF output is retained on window.
@@ -27,4 +42,4 @@ installNativeHandoff();
 await import('./main');
 // WebKit can fail module worker loads when a ServiceWorker controls the page.
 const webkit = typeof navigator !== 'undefined' && /AppleWebKit/.test(navigator.userAgent) && !/(Chrome|Chromium|Edg|OPR|Android)/.test(navigator.userAgent);
-if (!webkit && 'serviceWorker' in navigator) void navigator.serviceWorker.register(new URL('browser-sw.js', document.baseURI), { scope: './' });
+if (!webkit && 'serviceWorker' in navigator) void navigator.serviceWorker.register(scriptURL(new URL('browser-sw.js', document.baseURI)), { scope: './' });

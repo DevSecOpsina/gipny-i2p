@@ -3,6 +3,8 @@ import { errorText } from '../../app/error-text';
 import { t as tr } from '../localization/i18n';
 import jsQR from 'jsqr';
 import type { QrPass, QrReply } from './qr-worker';
+import qrWorkerURL from './qr-worker.ts?worker&url';
+import { scriptURL } from '../../browser-core/script-url';
 import { h } from '../../app/view';
 
 /** Longest edge of a live frame handed to the decoder.
@@ -164,7 +166,7 @@ export class QrScanner {
     // same passes run here, as before.
     if (typeof OffscreenCanvas !== 'undefined' && typeof Worker !== 'undefined' && typeof createImageBitmap === 'function') {
       try {
-        this.worker = new Worker(new URL('./qr-worker.ts', import.meta.url), { type: 'module' });
+        this.worker = new Worker(scriptURL(new URL(qrWorkerURL, document.baseURI)), { type: 'module' });
         this.worker.onmessage = (event: MessageEvent<QrReply>) => {
           this.clearFrameTimer();
           this.decoding = false;

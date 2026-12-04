@@ -8,7 +8,7 @@ import { publicIdentity } from './profiles/public-identity';
 import { exportBackup, importBackup } from './profiles/backup';
 import type { RouterConfig } from './networking/config';
 import { BrowserRelay } from './networking/relay';
-import { PublicPrewarm, StartupTimings } from './networking/startup';
+import { availableCarriers, PublicPrewarm, startCarriers, StartupTimings } from './networking/startup';
 import { acknowledgeBrowserDeletion, deletionEvent, forgetRequestObligations, queuePeerReport, queueDeletionControls, receiveDeletionControl } from './messaging/deletion';
 import { dueScheduled, listPersonal, prunePersonalItems, saveNote, saveReference, scheduleText } from './messaging/organizer';
 import { addContact, getContact, removeContact } from './messaging/contacts';
@@ -106,6 +106,7 @@ export class BrowserBackend {
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   private hosted: RelayInfo['hosted'] = { state: 'off' };
   private networkConfig: RouterConfig | null = null;
+  private rtcAvailable = false;
   private relayProbes = { attempted: 0, completed: 0, failed: 0 };
   private relayAnswered = false;
   private verificationRetry = new Map<string, number>();
@@ -117,9 +118,10 @@ export class BrowserBackend {
     this.log.info('worker_init', 'browser core worker created');
   }
 
-  configure(config: RouterConfig | null): void {
+  configure(config: RouterConfig | null, rtcAvailable: boolean): void {
     if (JSON.stringify(config) !== JSON.stringify(this.networkConfig)) this.prewarm.cancel();
     this.networkConfig = config;
+    this.rtcAvailable = rtcAvailable;
   }
   private require(): { engine: BrowserEngine; state: BrowserState; identity: PublicIdentity } {
     if (this.closing || !this.engine || !this.state || !this.identity) throw new Error('Profile is locked');
@@ -438,24 +440,29 @@ export class BrowserBackend {
     const engine = this.engine!;
     this.relayAnswered = false;
     if (!this.networkConfig) { this.networkUnconfigured(); return; }
+    const carriers = availableCarriers(this.networkConfig, this.rtcAvailable);
+    if (!carriers.length) { this.networkUnconfigured('No configured transport is available in this browser; saved chats are available offline'); return; }
+    const active = (): boolean => attempt === this.generation && !this.closing && this.engine === engine;
     this.hosted = { state: 'starting' }; this.relayChanged();
     try {
       this.log.info('network_start', `bootstrap attempt ${attempt}`);
       await this.prewarm.start(this.networkConfig, this.storage?.name);
-      if (attempt !== this.generation || this.closing || this.engine !== engine) return;
+      if (!active()) return;
       this.startup.mark('public_bootstrap_finished');
-      const network = await engine.start_network(JSON.stringify(this.networkConfig), (raw: string) => {
-        if (attempt !== this.generation) return;
-        try {
-          const status = JSON.parse(raw) as BootStatus;
-          if (status.state === 'done') this.startup.mark(`${status.stage}_reported_done`);
-          this.boot(status.stage, status.state, status.detail);
-        } catch { /* Reject malformed progress, never invent readiness. */ }
-      });
-      if (attempt !== this.generation || this.closing) {
-        this.log.debug('network_abort', 'superseded by a newer attempt');
-        network.close(); network.free(); return;
-      }
+      const network = await startCarriers(carriers, active, (carrier, current) =>
+        engine.start_network(JSON.stringify(carrier), (raw: string) => {
+          if (!current()) return;
+          try {
+            const status = JSON.parse(raw) as BootStatus;
+            if (status.state === 'done') this.startup.mark(`${status.stage}_reported_done`);
+            this.boot(status.stage, status.state, status.detail);
+          } catch { /* Reject malformed progress, never invent readiness. */ }
+        }), status => {
+          this.emit('boot_status', status);
+          this.log.debug('boot:carrier', `${status.detail} ${status.state}`);
+        });
+      if (!network) return;
+      if (!active()) { network.close(); network.free(); return; }
       this.network = network;
       this.startup.mark('application_destination_ready');
       this.relay = new BrowserRelay(engine, network, this.identity!, (peer, blob) => this.receive(peer, blob), error => this.networkFailed(error),
@@ -540,9 +547,8 @@ export class BrowserBackend {
    * a retry would mend — none is armed — so it is its own relay state rather
    * than `failed`, and the screens say what is missing instead of promising
    * to keep trying. The boot event keeps the usual shape. */
-  private networkUnconfigured(): void {
-    const reason = 'Network service is not configured; saved chats are available offline';
-    this.log.info('network_offline', 'no network service configured; offline only');
+  private networkUnconfigured(reason = 'Network service is not configured; saved chats are available offline'): void {
+    this.log.info('network_offline', reason);
     this.hosted = { state: 'unconfigured', reason };
     this.boot('relay', 'failed', reason); this.relayChanged();
   }
@@ -979,7 +985,7 @@ export class BrowserBackend {
 
   async invoke(command: string, args: Args = {}): Promise<unknown> {
     if (command === 'init') {
-      this.configure(args.config as RouterConfig | null);
+      this.configure(args.config as RouterConfig | null, args.rtc_available === true);
       if (typeof args.wasm_ms === 'number' && Number.isFinite(args.wasm_ms) && args.wasm_ms >= 0) this.wasmMs = args.wasm_ms;
       this.log.info('init', this.networkConfig ? 'network config received' : 'started without network config');
       return null;

@@ -22,8 +22,8 @@ await build({ configFile: false, logLevel: 'silent', plugins: [{ name: 'test-was
 const { BrowserBackend, newState } = await import(pathToFileURL(join(dir, 'entry.mjs')));
 after(() => rm(dir, { recursive: true, force: true }));
 
-function setup() {
-  const backend = new BrowserBackend(() => {});
+function setup(emit = () => {}) {
+  const backend = new BrowserBackend(emit);
   const state = newState('example');
   const peer = { id: 1, name: 'peer', sign_pk: '11'.repeat(32), dh_pk: '22'.repeat(32),
     i2p_address: 'a'.repeat(52) + '.b32.i2p', request: 'none', trust: 1 };
@@ -42,6 +42,44 @@ function setup() {
   backend.storage = { persist: async () => {} };
   return { backend, peer, group, forgotten, rpc: (cmd, args) => backend.invoke(cmd, args) };
 }
+
+test('retry_network starts the relay and releases queued work only on the ready carrier', async () => {
+  const statuses = [], configs = [], published = Promise.withResolvers(), second = Promise.withResolvers();
+  const ready = Promise.withResolvers();
+  const { backend, rpc } = setup((event, payload) => {
+    if (event === 'boot_status' && payload.stage === 'carrier') statuses.push([payload.detail, payload.state]);
+    if (event === 'core_event' && payload === 'RelayConnected') published.resolve();
+  });
+  await rpc('send_typing', { contactId: 1, typing: true });
+  const profile = structuredClone(backend.state);
+  const config = { snapshot_url: 'https://seeds.example.org/snapshot', snapshot_sha256: 'a'.repeat(64),
+    transports: ['webrtc', 'wss'], webrtc_url: 'wss://bridge.example.org/rtc', forwarder_url: 'wss://bridge.example.org/stream', capability: 'b'.repeat(43) };
+  await rpc('init', { config, rtc_available: true });
+  backend.prewarm.start = async () => {};
+  backend.warmPeerRelays = async () => {};
+  const scheduled = [];
+  backend.schedule = () => scheduled.push(backend.network);
+  backend.engine.start_network = async json => {
+    configs.push(JSON.parse(json));
+    if (configs.length === 1) throw Error('bridge down');
+    second.resolve();
+    return ready.promise;
+  };
+  backend.hosted = { state: 'failed', reason: 'retry' };
+  await rpc('retry_network');
+  await second.promise;
+  assert.equal(backend.relay, null);
+  assert.equal(backend.network, null);
+  assert.deepEqual(scheduled, []);
+  assert.deepEqual(configs.map(route => [route.transport, route.forwarder_url]),
+    [['webrtc', config.webrtc_url], ['wss', config.forwarder_url]]);
+  const network = { accept: () => new Promise(() => {}) };
+  ready.resolve(network);
+  await published.promise;
+  assert.deepEqual(scheduled, [network]);
+  assert.deepEqual(backend.state, profile);
+  assert.deepEqual(statuses, [['webrtc', 'trying'], ['webrtc', 'failed'], ['wss', 'trying'], ['wss', 'up']]);
+});
 
 test('private notes use local profile storage and never enter a contact or outbox', async () => {
   const { backend, rpc, peer } = setup();
