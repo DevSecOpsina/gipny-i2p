@@ -1,6 +1,6 @@
 # План: сетевые решения из i2phone в веб-клиент gipny
 
-Дата: 2026-12-04. Основа: инвентаризация `i2phone` (ветки `main`, `feat/browser-yggdrasil`, `beta/speaker-peaks-0.1.13`) против `gipny-i2pd`.
+Дата: 2026-12-04. См. также [разбор webtor-rs, faunator, nostra и axon-i2p](2026-12-04-reference-harvest.md). Основа: инвентаризация `i2phone` (ветки `main`, `feat/browser-yggdrasil`, `beta/speaker-peaks-0.1.13`) против `gipny-i2pd`.
 
 ## Уже есть в gipny (переносить не нужно)
 
