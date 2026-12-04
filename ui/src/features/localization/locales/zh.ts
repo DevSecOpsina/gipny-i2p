@@ -736,6 +736,8 @@ export const zh = {
   "group.name_required": "姓名必填",
   "identity.loading_bundle": "正在加载捆绑包...",
   "identity.card_copied": "卡已复制",
+  "identity.copy_link": "复制链接",
+  "identity.link_copied": "链接已复制",
   "identity.err_loading_bundle": "加载捆绑包时出错",
   "media.no_files_in_this_chat": "此聊天中没有文件",
   "media.save_failed": "保存失败： ",

@@ -6,7 +6,7 @@
 //! CONSOLE_COMMAND messages, replies go back as CONSOLE_OUTPUT messages.
 //!
 //! Usage:
-//!   gipny-agent --data <dir> --master <gipny:v3:…card…>
+//!   gipny-agent --data <dir> --master <gipny:v3:…card… or the contact link>
 //!
 //! `--master` is needed once: the card is kept in `<data>/master.card` and
 //! later runs read it from there. `--data` can also come from the
@@ -250,15 +250,18 @@ async fn run(args: Args, readiness: Option<bootstrap::Readiness>) -> Result<()> 
     let me = session.my_card();
 
     // Our own card, for the record and for anyone reading the log.
-    let own_card = ContactCard {
+    let own = ContactCard {
         i2p_address: session.terminal_address(),
         sign_pk: me.sign_pk,
         dh_pk: me.dh_pk,
         relay: None,
         name: Some(display_name.clone()),
-    }.encode()?;
+    };
+    let own_card = own.encode()?;
     write_private(&data_dir.join(OWN_CARD_FILE), &own_card)?;
     println!("agent card: {own_card}");
+    // The same card as a link: opening it adds the agent in the web client.
+    println!("agent link: {}", own.link()?);
     gipny_libcore::debug_trace!("[agent] master sign_pk: {}…", agent::hex8(&master_card.sign_pk));
 
     // The master as a contact, with the relay their card names; idempotent

@@ -18,6 +18,10 @@ use sha2::{Digest, Sha256};
 use crate::crypto::IdentityCard;
 
 const V3_PREFIX: &str = "gipny:v3:";
+/// Where a shared contact link opens. The card rides in the fragment, which
+/// browsers never send to a server.
+pub const WEB_CLIENT_URL: &str = "https://devsecopsina.github.io/gipny-i2p/app/browser.html";
+const LINK_KEY: &str = "#add=";
 const CHECKSUM_DOMAIN: &[u8] = b"gipny/contact-card/v3\0";
 const MAX_NAME_BYTES: usize = 96;
 const MAX_V3_BYTES: usize = 230;
@@ -48,8 +52,17 @@ impl ContactCard {
         IdentityCard { sign_pk: self.sign_pk, dh_pk: self.dh_pk }
     }
 
+    /// The link that opens the browser client on its add-contact screen.
+    pub fn link(&self) -> Result<String, CardError> {
+        Ok(format!("{WEB_CLIENT_URL}{LINK_KEY}{}", self.encode()?))
+    }
+
+    /// A card, bare or inside a contact link.
     pub fn parse(input: &str) -> Result<Self, CardError> {
-        let raw = input.trim();
+        let mut raw = input.trim();
+        if raw.starts_with("https://") || raw.starts_with("http://") {
+            if let Some((_, card)) = raw.split_once(LINK_KEY) { raw = card; }
+        }
         if let Some(payload) = raw.strip_prefix(V3_PREFIX) { return parse_v3(payload); }
         if raw.len() > 16_384 { return Err(CardError::Malformed); }
         if let Some(rest) = raw.strip_prefix("gipny:v2:") {
@@ -321,6 +334,16 @@ mod tests {
         assert_eq!(back.identity(), c.identity());
         assert_eq!(back.name, c.name);
         assert!(!encoded.contains("сервер"), "wire card contains ASCII symbols only");
+    }
+
+    #[test]
+    fn a_contact_link_parses_like_its_card() {
+        let c = ContactCard { i2p_address: B32.into(), sign_pk: [1; 32], dh_pk: [2; 32], relay: None, name: Some("Alice".into()) };
+        let link = c.link().unwrap();
+        assert!(link.starts_with("https://devsecopsina.github.io/gipny-i2p/app/browser.html#add=gipny:v3:"));
+        assert_eq!(ContactCard::parse(&link).unwrap().identity(), c.identity());
+        assert_eq!(ContactCard::parse(&format!("  {link}\n")).unwrap().name, c.name);
+        assert!(ContactCard::parse(&format!("{WEB_CLIENT_URL}#add=garbage")).is_err());
     }
 
     #[test]

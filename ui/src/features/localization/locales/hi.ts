@@ -736,6 +736,8 @@ export const hi = {
   "group.name_required": "नाम आवश्यक है",
   "identity.loading_bundle": "बंडल लोड हो रहा है...",
   "identity.card_copied": "कार्ड कॉपी किया गया",
+  "identity.copy_link": "लिंक कॉपी करें",
+  "identity.link_copied": "लिंक कॉपी किया गया",
   "identity.err_loading_bundle": "बंडल लोड करने में त्रुटि",
   "media.no_files_in_this_chat": "इस चैट में कोई फ़ाइल नहीं",
   "media.save_failed": "सहेजना विफल: ",

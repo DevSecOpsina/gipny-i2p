@@ -1,6 +1,7 @@
 export { ContactImport, parseContactImport } from '../src/features/contacts/contact-import';
 export { AddContactModal } from '../src/features/contacts/add-contact';
-export { encodeCard } from '../src/features/contacts/contact-card';
+export { encodeCard, cardLink, cardFromLink, WEB_CLIENT_URL } from '../src/features/contacts/contact-card';
+export { takeInviteCard } from '../src/features/contacts/invite';
 export { QrScanner } from '../src/features/identity/qr-scan';
 export { Store } from '../src/app/state';
 export { Api, configureBrowserBackend } from '../src/app/api';

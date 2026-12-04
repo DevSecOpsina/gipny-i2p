@@ -739,6 +739,8 @@ export const en = {
   "group.name_required": "name required",
   "identity.loading_bundle": "loading bundle...",
   "identity.card_copied": "card copied",
+  "identity.copy_link": "Copy link",
+  "identity.link_copied": "link copied",
   "identity.err_loading_bundle": "err loading bundle",
   "media.no_files_in_this_chat": "no files in this chat",
   "media.save_failed": "save failed: ",

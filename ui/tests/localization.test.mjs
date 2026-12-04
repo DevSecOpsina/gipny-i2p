@@ -134,7 +134,7 @@ test('card export keeps copying disabled until ready and never copies an encodin
       copy.click(); await tick();
       assert.equal(copied.length, before + 1);
       assert.equal(ui.decodeCard(copied.at(-1)).name, 'Мурка');
-      assert.ok(qr.includes(copied.at(-1)), 'QR and clipboard carry the same valid card');
+      assert.ok(qr.includes(ui.cardLink(copied.at(-1))), 'the QR carries the link to the copied card');
       modal.el.remove();
     }
   } finally {
@@ -167,7 +167,7 @@ test('browser card export paints its QR when there is no hosted relay', async ()
     assert.equal(copy.disabled, false, 'the browser destination is a writable relay');
     copy.click(); await tick();
     assert.equal(copied.length, 1);
-    assert.ok(qr.includes(copied[0]), 'QR and clipboard carry the same browser card');
+    assert.ok(qr.includes(ui.cardLink(copied[0])), 'the QR carries the link to the copied browser card');
     assert.equal(ui.decodeCard(copied[0]).relay, source.relay);
     assert.ok(!modal.el.textContent.includes(t('identity.could_not_generate_qr_code')));
     modal.el.remove();

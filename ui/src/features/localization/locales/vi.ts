@@ -736,6 +736,8 @@ export const vi = {
   "group.name_required": "yêu cầu tên",
   "identity.loading_bundle": "đang tải gói...",
   "identity.card_copied": "sao chép thẻ",
+  "identity.copy_link": "Sao chép liên kết",
+  "identity.link_copied": "đã sao chép liên kết",
   "identity.err_loading_bundle": "lỗi khi tải gói",
   "media.no_files_in_this_chat": "không có tập tin nào trong cuộc trò chuyện này",
   "media.save_failed": "lưu không thành công: ",

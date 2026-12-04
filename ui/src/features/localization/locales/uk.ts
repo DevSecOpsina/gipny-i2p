@@ -736,6 +736,8 @@ export const uk = {
   "group.name_required": "потрібне ім'я",
   "identity.loading_bundle": "завантаження комплекту...",
   "identity.card_copied": "картку скопійовано",
+  "identity.copy_link": "Копіювати посилання",
+  "identity.link_copied": "посилання скопійовано",
   "identity.err_loading_bundle": "помилка завантаження комплекту",
   "media.no_files_in_this_chat": "немає файлів у цьому чаті",
   "media.save_failed": "не вдалося зберегти: ",

@@ -70,6 +70,6 @@ pub use session::{WirePayload, WireAttachment, WireButton, WireGroupRef, WireMem
 #[cfg(not(target_arch = "wasm32"))]
 pub use session::{SessionManager, SessionError, SessionEvent};
 pub use session::{CONSOLE_COMMAND, CONSOLE_OUTPUT, CONSOLE_GRANT, CONSOLE_REVOKE, CONSOLE_OFF};
-pub use card::{ContactCard, CardError, is_valid_i2p_address};
+pub use card::{ContactCard, CardError, is_valid_i2p_address, WEB_CLIENT_URL};
 #[cfg(not(target_arch = "wasm32"))]
 pub use update::{Updater, UpdateError, UpdateInfo, ReleaseAsset, ReleaseInfo, Sha256Digest, InstallOutcome, Component as UpdateComponent};

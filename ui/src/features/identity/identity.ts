@@ -1,6 +1,7 @@
 import { errorText } from '../../app/error-text';
 import { t as tr } from '../localization/i18n';
 import { Api, encodeCard } from '../../app/api';
+import { cardLink } from '../contacts/contact-card';
 import type { Bundle, RelayInfo } from '../../app/api';
 import type { Store } from '../../app/state';
 import { h, fmtFp } from '../../app/view';
@@ -50,6 +51,16 @@ export class IdentityModal {
         store.showToast(tr('identity.card_copied'));
       },
     }, tr('identity.copy_card')) as HTMLButtonElement;
+    // The link opens the browser client on the add-contact screen, so a person
+    // without the app can follow it from a camera scan or any messenger.
+    const linkBtn = h('button', {
+      class: 'btn',
+      onClick: async () => {
+        if (waiting || !sharedCard) return;
+        await navigator.clipboard.writeText(cardLink(sharedCard));
+        store.showToast(tr('identity.link_copied'));
+      },
+    }, tr('identity.copy_link')) as HTMLButtonElement;
     const cardNote = h('div', { class: 'hint', style: { marginTop: '6px' } });
     // v3 is 187 ASCII characters without a name. QR carries the exact same
     // canonical card as the clipboard.
@@ -59,7 +70,7 @@ export class IdentityModal {
       if (card === qrFor) return;
       qrFor = card;
       if (!card) { qrSlot.replaceChildren(); return; }
-      Api.qrSvg(card)
+      Api.qrSvg(cardLink(card))
         .then((svg) => {
           if (qrFor !== card) return;
           qrSlot.innerHTML = svg;
@@ -69,7 +80,7 @@ export class IdentityModal {
     };
     const updateCard = (): void => {
       const name = nameI.value.trim();
-      copyBtn.disabled = waiting;
+      copyBtn.disabled = linkBtn.disabled = waiting;
       if (waiting) {
         sharedCard = '';
         cardBlock.textContent = tr('identity.built_in_relay_is_starting_your_card_will');
@@ -81,13 +92,13 @@ export class IdentityModal {
         if (id) card = encodeCard(id.i2p_address, id.card.sign_pk, id.card.dh_pk, name || undefined, myRelay);
       } catch {
         sharedCard = '';
-        copyBtn.disabled = true;
+        copyBtn.disabled = linkBtn.disabled = true;
         cardBlock.textContent = tr('card.encode_error');
         paintQr('');
         return;
       }
       sharedCard = card;
-      copyBtn.disabled = !card;
+      copyBtn.disabled = linkBtn.disabled = !card;
       cardBlock.textContent = card;
       paintQr(card);
     };
@@ -162,6 +173,7 @@ export class IdentityModal {
         cardNote,
         h('div', { class: 'row', style: { marginTop: '10px' } },
           copyBtn,
+          linkBtn,
         ),
         h('div', { class: 'divider-text' }, tr('identity.session_keys')),
         bundleSlot,

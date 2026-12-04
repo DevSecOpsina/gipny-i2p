@@ -12,6 +12,8 @@ import { ScreenUnlock } from '../features/authorization/screen-unlock';
 import { AuthUnlock } from '../features/authorization/unlock';
 import { AuthBooting } from '../features/authorization/boot';
 import { Sidebar } from '../features/messaging/sidebar';
+import { AddContactModal } from '../features/contacts/add-contact';
+import { takeInviteCard } from '../features/contacts/invite';
 import { Calls } from '../features/voice/calls';
 import { ChatView } from '../features/messaging/chat';
 import { ToastLayer } from '../features/notifications/toast';
@@ -33,6 +35,8 @@ export class App extends View {
   private toasts = new ToastLayer();
 
   readonly calls: Calls;
+
+  private invite: string | null = takeInviteCard();
 
   constructor(private store: Store) {
     super();
@@ -129,6 +133,11 @@ export class App extends View {
     }
     this.current = next;
     this.el.appendChild(next.el);
+    if (next instanceof MainView && this.invite) {
+      const card = this.invite;
+      this.invite = null;
+      this.openModal((close) => new AddContactModal(this.store, close, card).el);
+    }
     if (next instanceof MainView && this.coveredDraft) {
       next.restoreDraft(this.coveredDraft);
       this.coveredDraft = null;

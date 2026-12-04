@@ -733,6 +733,8 @@ export const es = {
   "group.name_required": "se requiere un nombre",
   "identity.loading_bundle": "cargando paquete...",
   "identity.card_copied": "tarjeta copiada",
+  "identity.copy_link": "Copiar enlace",
+  "identity.link_copied": "enlace copiado",
   "identity.err_loading_bundle": "error al cargar el paquete",
   "media.no_files_in_this_chat": "no hay archivos en este chat",
   "media.save_failed": "error al guardar: ",

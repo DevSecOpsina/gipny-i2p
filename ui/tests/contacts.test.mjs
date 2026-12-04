@@ -299,3 +299,25 @@ test('the handset stays mounted while minimized and disconnects when the profile
   }
   assert.equal(document.querySelector('.i2phone-panel'), null);
 });
+
+test('a contact link carries the card in the fragment and every import path accepts it', () => {
+  const link = ui.cardLink(uri);
+  assert.equal(link, `${ui.WEB_CLIENT_URL}#add=${uri}`);
+  assert.ok(link.startsWith('https://devsecopsina.github.io/gipny-i2p/app/browser.html#add='));
+  assert.equal(ui.cardFromLink(`  ${link}\n`), uri);
+  assert.equal(ui.cardFromLink(uri), uri);
+  assert.equal(ui.cardFromLink('not-a-link#add=x'), 'not-a-link#add=x');
+  assert.equal(ui.parseContactImport(link)?.signPk, card.signPk);
+  assert.equal(ui.parseContactImport(`${ui.WEB_CLIENT_URL}#add=garbage`), null);
+});
+
+test('opening a contact link hands over its card once and clears the address', () => {
+  const replaced = [];
+  const hist = { replaceState: (...args) => replaced.push(args) };
+  const at = (hash) => ({ hash, pathname: '/gipny-i2p/app/browser.html', search: '?x=1' });
+  assert.equal(ui.takeInviteCard(at(`#add=${uri}`), hist), uri);
+  assert.deepEqual(replaced, [[null, '', '/gipny-i2p/app/browser.html?x=1']]);
+  assert.equal(ui.takeInviteCard(at('#add=garbage'), hist), null);
+  assert.equal(ui.takeInviteCard(at(''), hist), null);
+  assert.equal(replaced.length, 2, 'only an invite touches the address');
+});

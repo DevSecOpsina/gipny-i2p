@@ -1,7 +1,7 @@
 import { Api } from '../../app/api';
 import type { Store } from '../../app/state';
 import { t } from '../localization/i18n';
-import { decodeCard, encodeCard, isValidI2pAddress, type DecodedCard } from './contact-card';
+import { cardFromLink, decodeCard, encodeCard, isValidI2pAddress, type DecodedCard } from './contact-card';
 
 /** Parsing proves a complete card, not the identity of the person sharing it. */
 export function validateContact(card: DecodedCard): string | null {
@@ -16,7 +16,7 @@ export function validateContact(card: DecodedCard): string | null {
 }
 
 export function parseContactImport(text: string): DecodedCard | null {
-  const card = decodeCard(text);
+  const card = decodeCard(cardFromLink(text));
   return card && !validateContact(card) ? card : null;
 }
 

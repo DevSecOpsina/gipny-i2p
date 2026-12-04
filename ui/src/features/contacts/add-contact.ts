@@ -9,7 +9,7 @@ import type { DecodedCard } from './contact-card';
 
 export class AddContactModal {
   el: HTMLElement;
-  constructor(store: Store, close: () => void) {
+  constructor(store: Store, close: () => void, initialCard?: string) {
     const pasteI = h('textarea', {
       class: 'textarea',
       placeholder: tr('contact.paste_a_contact_card_gipny_v2'),
@@ -147,5 +147,7 @@ export class AddContactModal {
       ),
     );
     this.el.addEventListener('gipny-modal-close', dispose, { once: true });
+    // A contact link opens the modal with its card in place; adding stays a tap.
+    if (initialCard) { pasteI.value = initialCard; applyCard(initialCard, false); }
   }
 }

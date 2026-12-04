@@ -106,6 +106,19 @@ function decodeV3(payload: string): DecodedCard | null {
   return offset === body.length ? card : null;
 }
 
+/** Where a shared contact link opens. The card rides in the fragment, which browsers never send to a server. */
+export const WEB_CLIENT_URL = 'https://devsecopsina.github.io/gipny-i2p/app/browser.html';
+const LINK_KEY = '#add=';
+
+export function cardLink(card: string): string { return WEB_CLIENT_URL + LINK_KEY + card; }
+
+/** The card inside a pasted or scanned contact link; any other text is returned trimmed. */
+export function cardFromLink(text: string): string {
+  const trimmed = text.trim();
+  const at = trimmed.indexOf(LINK_KEY);
+  return /^https?:\/\//i.test(trimmed) && at >= 0 ? trimmed.slice(at + LINK_KEY.length) : trimmed;
+}
+
 /** v1/v2 imports remain supported; all new exports use v3. */
 export function decodeCard(input: string): DecodedCard | null {
   const raw = input.trim();

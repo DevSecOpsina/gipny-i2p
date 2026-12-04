@@ -924,5 +924,5 @@ export class Api {
 }
 
 // Shared compact-card codec; import remains compatible with v1/v2.
-export { encodeCard, decodeCard, isValidI2pAddress } from '../features/contacts/contact-card';
+export { encodeCard, decodeCard, isValidI2pAddress, cardLink } from '../features/contacts/contact-card';
 export type { DecodedCard } from '../features/contacts/contact-card';

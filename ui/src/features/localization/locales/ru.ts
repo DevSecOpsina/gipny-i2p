@@ -737,6 +737,8 @@ export const ru = {
   "group.name_required": "Введите название",
   "identity.loading_bundle": "Загружаем ключи…",
   "identity.card_copied": "Карточка скопирована",
+  "identity.copy_link": "Скопировать ссылку",
+  "identity.link_copied": "Ссылка скопирована",
   "identity.err_loading_bundle": "Не удалось загрузить ключи",
   "media.no_files_in_this_chat": "В этом чате нет файлов",
   "media.save_failed": "Не удалось сохранить: ",

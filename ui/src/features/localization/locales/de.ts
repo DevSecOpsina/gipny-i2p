@@ -739,6 +739,8 @@ export const de = {
   "group.name_required": "Name erforderlich",
   "identity.loading_bundle": "Schlüsselpaket wird geladen…",
   "identity.card_copied": "Karte kopiert",
+  "identity.copy_link": "Link kopieren",
+  "identity.link_copied": "Link kopiert",
   "identity.err_loading_bundle": "Fehler beim Laden des Schlüsselpakets",
   "media.no_files_in_this_chat": "Keine Dateien in diesem Chat",
   "media.save_failed": "Speichern fehlgeschlagen: ",

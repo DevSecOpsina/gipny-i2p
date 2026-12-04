@@ -736,6 +736,8 @@ export const km = {
   "group.name_required": "ទាមទារឈ្មោះ",
   "identity.loading_bundle": "កំពុង​ផ្ទុក​កញ្ចប់...",
   "identity.card_copied": "កាតត្រូវបានចម្លង",
+  "identity.copy_link": "ចម្លងតំណ",
+  "identity.link_copied": "តំណត្រូវបានចម្លង",
   "identity.err_loading_bundle": "កំហុសក្នុងការផ្ទុកកញ្ចប់",
   "media.no_files_in_this_chat": "គ្មានឯកសារនៅក្នុងការជជែកនេះទេ។",
   "media.save_failed": "ការរក្សាទុកបានបរាជ័យ៖ ",
