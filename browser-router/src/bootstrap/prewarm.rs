@@ -29,7 +29,7 @@ pub struct PublicBootstrap {
 impl PublicBootstrap {
     #[wasm_bindgen(constructor)]
     pub fn new(url: &str, digest: &str) -> Result<PublicBootstrap, JsValue> {
-        super::browser::validate_source(url, digest).map_err(|e| JsValue::from_str(&e))?;
+        super::source::validate_source(url, digest).map_err(|e| JsValue::from_str(&e))?;
         let url = url.to_owned();
         let digest = digest.to_owned();
         let (abort, registration) = AbortHandle::new_pair();

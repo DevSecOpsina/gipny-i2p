@@ -4,7 +4,7 @@
 fn main() {
     use emissary_core::crypto::{base64_encode, sha256::Sha256};
     use gipny_browser_router::{
-        bootstrap::is_public_ipv4,
+        bootstrap::{is_public_ipv4, require_min_routers},
         ntcp2::{
             freshest_endpoints, is_allowed_ntcp2_port, verified_peer, Ranked, MAX_PUBLIC_TARGETS,
             MAX_TARGET_ROWS,
@@ -30,13 +30,13 @@ fn main() {
     }
     let args: Vec<_> = std::env::args().collect();
     assert!(
-        args.len() == 4 || args.len() == 5,
-        "prepare-netdb <native datadir> <candidates.tsv> <max public peers> [snapshot.tar.gz]"
+        args.len() == 4 || (args.len() == 5 && args[4] != "--publish") || (args.len() == 6 && args[4] == "--publish"),
+        "prepare-netdb <native datadir> <candidates.tsv> <max public peers> [snapshot.tar.gz | --publish directory]"
     );
     let root = Path::new(&args[1]);
     let limit: usize = args[3].parse().expect("max peers");
     assert!((1..=MAX_PUBLIC_TARGETS).contains(&limit));
-    let snapshot_mode = args.len() == 5;
+    let snapshot_mode = args.len() >= 5;
     let mut paths = if snapshot_mode {
         Vec::new()
     } else {
@@ -95,6 +95,12 @@ fn main() {
     }
     let selected = freshest_endpoints(&ranked, limit);
     let public = selected.len();
+    if snapshot_mode {
+        if let Err(error) = require_min_routers(public) {
+            eprintln!("NETDB_NOT_READY {error}; rejected={rejected:?}");
+            std::process::exit(2);
+        }
+    }
     if (!snapshot_mode && fixture_row.is_none()) || public == 0 {
         eprintln!(
             "NETDB_NOT_READY public={public} verified={} rejected={rejected:?}",
@@ -121,7 +127,6 @@ fn main() {
     assert!(rows.len() <= MAX_TARGET_ROWS);
     fs::write(&args[2], rows.join("\n") + "\n").expect("candidates TSV");
     if snapshot_mode {
-        assert!(public >= 16, "snapshot needs at least 16 public peers");
         let gzip = flate2::GzBuilder::new()
             .mtime(0)
             .write(Vec::new(), flate2::Compression::fast());
@@ -152,18 +157,51 @@ fn main() {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
-        fs::write(&args[4], &bytes).expect("snapshot tar.gz");
-        let manifest = serde_json::json!({
-            "sha256": digest, "compressed_bytes": bytes.len(), "records": records.len(),
-            "created_unix": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(),
-            "i2pd_revision": env!("GIPNY_BROWSER_I2PD_REVISION"),
-        });
-        fs::write(
-            format!("{}.json", args[4]),
-            serde_json::to_vec_pretty(&manifest).unwrap(),
-        )
-        .expect("snapshot manifest");
-        println!("SNAPSHOT_PACKED {manifest}");
+        let created = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        if let Some(directory) = args.get(5) {
+            use base64::{engine::general_purpose::STANDARD, Engine};
+            use emissary_core::crypto::SigningPrivateKey;
+            use gipny_browser_router::bootstrap::manifest::{Keys, Manifest};
+            use zeroize::Zeroizing;
+            let encoded = Zeroizing::new(
+                std::env::var("GIPNY_SNAPSHOT_SIGNING_KEY")
+                    .expect("GIPNY_SNAPSHOT_SIGNING_KEY is required for Pages"),
+            );
+            assert!(!encoded.is_empty(), "GIPNY_SNAPSHOT_SIGNING_KEY is missing");
+            let seed = Zeroizing::new(
+                STANDARD
+                    .decode(encoded.as_bytes())
+                    .expect("invalid signing key base64"),
+            );
+            let signer = SigningPrivateKey::from_bytes(&seed)
+                .expect("Ed25519 signing seed must be 32 bytes");
+            let signed = Manifest::sign(created, public, digest, &signer, &Keys::compiled())
+                .expect("cannot sign Pages snapshot");
+            let directory = Path::new(directory);
+            fs::create_dir_all(directory).expect("Pages snapshot directory");
+            fs::write(directory.join(&signed.url), &bytes).expect("Pages archive");
+            fs::write(
+                directory.join("latest.json"),
+                serde_json::to_vec_pretty(&signed).unwrap(),
+            )
+            .expect("signed Pages manifest");
+        } else {
+            fs::write(&args[4], &bytes).expect("snapshot tar.gz");
+            let manifest = serde_json::json!({
+                "sha256": digest, "compressed_bytes": bytes.len(), "records": records.len(),
+                "created_unix": created,
+                "i2pd_revision": env!("GIPNY_BROWSER_I2PD_REVISION"),
+            });
+            fs::write(
+                format!("{}.json", args[4]),
+                serde_json::to_vec_pretty(&manifest).unwrap(),
+            )
+            .expect("snapshot manifest");
+            println!("SNAPSHOT_PACKED {manifest}");
+        }
     }
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

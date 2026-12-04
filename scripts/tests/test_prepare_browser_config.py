@@ -18,6 +18,17 @@ class BrowserConfig(unittest.TestCase):
                 config = {**snapshot, 'transports': order, **fields}
                 self.assertEqual(validate(config), config)
 
+    def test_signed_manifest_and_pinned_archive(self):
+        url = 'https://pages.example.org/project/app/snapshots/latest.json'
+        signed = {'snapshot_url': url, 'transports': ['raw']}
+        self.assertEqual(validate(signed), signed)
+        for extra in [{'snapshot_sha256': pin} for pin in [None, '', 'f' * 64]] + [
+                {'snapshot_url': other} for other in [snapshot['snapshot_url'], url + '?', url + '#', url + '?v=1',
+                url.replace('https:', 'http:'), url.replace('pages.', 'user@pages.'),
+                url.replace('pages.', '@pages.'), url.replace('/project', r'\project')]]:
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                validate({**signed, **extra})
+
     def test_reject_invalid_order_or_service(self):
         for extra in [{'transports': []}, {'transports': ['raw', 'raw']}, {'transports': ['ws']},
                       {'transport': 'wss'}, {'webrtc_url': bridge['forwarder_url']},

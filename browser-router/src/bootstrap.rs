@@ -18,6 +18,10 @@ use std::{
     time::Duration,
 };
 
+pub mod manifest;
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) mod source;
+
 pub const MAX_DOWNLOAD_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_TAR_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_RECORDS: usize = 2048;
@@ -50,6 +54,15 @@ pub struct Snapshot {
 
 /// Fewer usable RouterInfos than this and an archive is not worth starting from.
 pub const MIN_ROUTERS: usize = 16;
+
+pub fn require_min_routers(records: usize) -> Result<(), String> {
+    if records < MIN_ROUTERS {
+        return Err(format!(
+            "snapshot has {records} usable RouterInfos, requires at least {MIN_ROUTERS}"
+        ));
+    }
+    Ok(())
+}
 
 fn expected_digest(value: &str) -> Result<[u8; 32], String> {
     if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -110,8 +123,43 @@ pub async fn verify_snapshot(bytes: &[u8], expected: &str) -> Result<Snapshot, S
 
 /// As [`verify_snapshot`], for an archive not pinned by a published digest.
 pub async fn verify_archive(bytes: &[u8], expected: Option<&str>) -> Result<Snapshot, String> {
-    let (tar_bytes, mut receipt) = inflate(bytes, expected)?;
+    verify_counted_archive(bytes, expected, None).await
+}
+
+async fn verify_counted_archive(
+    bytes: &[u8],
+    digest: Option<&str>,
+    records: Option<usize>,
+) -> Result<Snapshot, String> {
+    let (tar_bytes, mut receipt) = inflate(bytes, digest)?;
     let started = web_time::Instant::now();
+    // The signed count covers RI files at publication; some can since have
+    // aged out. Check the tar headers before spending time on peer signatures.
+    if let Some(expected) = records {
+        let mut headers = tar::Archive::new(tar_bytes.as_slice());
+        let mut files = 0;
+        for (i, entry) in headers
+            .entries()
+            .map_err(|_| "invalid snapshot tar")?
+            .raw(true)
+            .enumerate()
+        {
+            if i >= MAX_ENTRIES {
+                return Err("snapshot entry count limit".into());
+            }
+            if entry
+                .map_err(|_| "invalid snapshot tar entry")?
+                .header()
+                .entry_type()
+                .is_file()
+            {
+                files += 1;
+            }
+        }
+        if files != expected {
+            return Err("snapshot manifest record count mismatch".into());
+        }
+    }
     let mut archive = tar::Archive::new(tar_bytes.as_slice());
     let mut routers = Vec::new();
     let mut seen = BTreeSet::new();
@@ -172,12 +220,7 @@ pub async fn verify_archive(bytes: &[u8], expected: Option<&str>) -> Result<Snap
             BrowserRuntime::delay(Duration::from_millis(1)).await;
         }
     }
-    if routers.len() < MIN_ROUTERS {
-        return Err(format!(
-            "snapshot has too few usable RouterInfos: {}",
-            routers.len()
-        ));
-    }
+    require_min_routers(routers.len())?;
     receipt.accepted = routers.len();
     receipt.parse_verify_ms = started.elapsed().as_millis();
     receipt.wasm_memory_bytes_after_verify = crate::router::wasm_memory_bytes();

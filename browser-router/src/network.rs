@@ -69,6 +69,7 @@ fn bincode_options() -> impl bincode::Options {
 #[derive(serde::Deserialize)]
 struct ConfigDto {
     snapshot_url: String,
+    #[serde(default)]
     snapshot_sha256: String,
     #[serde(default)]
     forwarder_url: Option<String>,
@@ -94,26 +95,7 @@ fn validate_config(config_json: &str) -> Result<NetworkConfig, String> {
     let cfg: ConfigDto =
         serde_json::from_str(config_json).map_err(|e| format!("invalid config JSON: {e}"))?;
 
-    let snap_url =
-        url::Url::parse(&cfg.snapshot_url).map_err(|_| "invalid snapshot URL".to_string())?;
-    let loopback = matches!(snap_url.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
-        || matches!(snap_url.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback())
-        || snap_url.host_str() == Some("localhost");
-    if !(snap_url.scheme() == "https" || (snap_url.scheme() == "http" && loopback))
-        || !snap_url.username().is_empty()
-        || snap_url.password().is_some()
-        || snap_url.fragment().is_some()
-    {
-        return Err(
-            "snapshot URL requires HTTPS or loopback HTTP, without credentials/fragment".into(),
-        );
-    }
-
-    if cfg.snapshot_sha256.len() != 64
-        || !cfg.snapshot_sha256.bytes().all(|b| b.is_ascii_hexdigit())
-    {
-        return Err("snapshot SHA256 must contain 64 hex digits".into());
-    }
+    bootstrap::source::validate_source(&cfg.snapshot_url, &cfg.snapshot_sha256)?;
 
     let transport = match (cfg.transport.as_str(), cfg.webrtc_peers) {
         ("webrtc" | "webrtc-direct", Some(peers)) => {

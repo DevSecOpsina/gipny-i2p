@@ -22,9 +22,18 @@ def validate(value):
         raise ValueError('unsupported or duplicate browser transport')
     if 'webrtc_peers' in value and 'webrtc-direct' not in order:
         order = ['webrtc-direct' if name == 'webrtc' else name for name in order]
-    for key in ('snapshot_url', 'snapshot_sha256'):
-        if not isinstance(value.get(key), str) or len(value[key]) > 4096:
-            raise ValueError('missing or invalid browser configuration field')
+    url = value.get('snapshot_url')
+    if (not isinstance(url, str) or len(url) > 4096 or not re.match(r'^https://[^/@?#]+(?:/|$)', url, re.I)
+            or re.search(r'[\s\\?#\x00-\x1f\x7f]', url)):
+        raise ValueError('public snapshot requires HTTPS without credentials, query or fragment')
+    parsed = urlsplit(url)
+    if not parsed.hostname or parsed.port == 0 or parsed.hostname in ('localhost', '127.0.0.1', '::1'):
+        raise ValueError('expected a public snapshot host')
+    if parsed.path.endswith('/latest.json'):
+        if 'snapshot_sha256' in value:
+            raise ValueError('a signed manifest cannot have a pinned digest')
+    elif not isinstance(value.get('snapshot_sha256'), str) or not re.fullmatch('[a-fA-F0-9]{64}', value['snapshot_sha256']):
+        raise ValueError('a snapshot archive requires a pinned digest')
     if 'webrtc_peers' in value or (not ordered and 'webrtc-direct' in order):
         if 'webrtc-direct' not in order:
             raise ValueError('WebRTC peers require direct WebRTC transport')
@@ -47,14 +56,6 @@ def validate(value):
             if (parsed.scheme != 'wss' or not parsed.hostname or parsed.username is not None or parsed.password is not None
                     or '?' in url or '#' in url or parsed.hostname in ('localhost', '127.0.0.1', '::1')):
                 raise ValueError('invalid public WebRTC signaling URL')
-    for key, scheme in (('snapshot_url', 'https'),):
-        parsed = urlsplit(value[key])
-        if parsed.scheme != scheme or not parsed.hostname or parsed.username or parsed.password or parsed.fragment or parsed.query:
-            raise ValueError('public deployment requires HTTPS without credentials, query or fragment')
-        if parsed.hostname in ('localhost', '127.0.0.1', '::1'):
-            raise ValueError('loopback fixtures cannot be deployed')
-    if not re.fullmatch('[a-fA-F0-9]{64}', value['snapshot_sha256']):
-        raise ValueError('invalid snapshot digest')
     forwarded = 'wss' in order or 'webrtc' in order
     endpoints = {}
     if 'webrtc_url' in value:
@@ -106,6 +107,9 @@ def validate(value):
 
 if __name__ == '__main__':
     raw = os.environ.get('GIPNY_BROWSER_CONFIG_JSON', '')
+    if not raw and os.environ.get('GIPNY_PAGES_BASE_URL'):
+        base = os.environ['GIPNY_PAGES_BASE_URL'].rstrip('/')
+        raw = json.dumps({'snapshot_url': base + '/app/snapshots/latest.json', 'transports': ['raw']})
     if not raw:
         print('No public network configuration supplied; the WASM client opens with offline storage only.')
         raise SystemExit(0)

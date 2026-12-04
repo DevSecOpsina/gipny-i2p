@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    manifest::Keys,
+    source::{validate_source, Archive},
+    *,
+};
 use futures::future::{select, Either};
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_futures::JsFuture;
@@ -20,9 +24,19 @@ extern "C" {
 /// Validate local candidates before attempting the network. A stale release
 /// snapshot must not make a fresh learned netDb wait for the download deadline.
 pub async fn bootstrap_routers(url: &str, digest: &str) -> Result<Snapshot, String> {
-    validate_source(url, digest)?;
     let started = web_time::Instant::now();
-    let (published, live) = futures::join!(cached_snapshot(digest), saved_routers());
+    if digest.is_empty() {
+        validate_source(url, digest)?;
+        if let Some(mut live) = saved_routers().await {
+            live.receipt.from_cache = true;
+            live.receipt.source = "learned-cache".into();
+            live.receipt.local_ms = started.elapsed().as_millis();
+            return Ok(live);
+        }
+        return fetch_snapshot(url, digest).await;
+    }
+    let archive = resolve_archive(url, digest).await?;
+    let (published, live) = futures::join!(cached_snapshot(&archive), saved_routers());
     let source = match (published.is_some(), live.is_some()) {
         (true, true) => "published+learned-cache",
         (true, false) => "published-cache",
@@ -35,7 +49,7 @@ pub async fn bootstrap_routers(url: &str, digest: &str) -> Result<Snapshot, Stri
         snapshot.receipt.local_ms = local_ms;
         return Ok(snapshot);
     }
-    let mut snapshot = download_snapshot(url, digest).await?;
+    let mut snapshot = download_snapshot(&archive).await?;
     snapshot.receipt.source = "download".into();
     snapshot.receipt.local_ms = local_ms;
     Ok(snapshot)
@@ -71,36 +85,26 @@ impl Drop for AbortFetch {
 }
 
 pub async fn fetch_snapshot(url: &str, digest: &str) -> Result<Snapshot, String> {
-    validate_source(url, digest)?;
-    if let Some(snapshot) = cached_snapshot(digest).await {
+    let archive = resolve_archive(url, digest).await?;
+    if let Some(snapshot) = cached_snapshot(&archive).await {
         return Ok(snapshot);
     }
-    download_snapshot(url, digest).await
+    download_snapshot(&archive).await
 }
 
-pub(super) fn validate_source(url: &str, digest: &str) -> Result<(), String> {
-    expected_digest(digest)?;
-    let parsed = url::Url::parse(url).map_err(|_| "invalid snapshot URL")?;
-    let loopback = matches!(parsed.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
-        || matches!(parsed.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback())
-        || parsed.host_str() == Some("localhost");
-    if !(parsed.scheme() == "https" || (parsed.scheme() == "http" && loopback))
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.fragment().is_some()
-    {
-        return Err(
-            "snapshot URL requires HTTPS or loopback HTTP, without credentials/fragment".into(),
-        );
-    }
-    Ok(())
+async fn resolve_archive(url: &str, digest: &str) -> Result<Archive, String> {
+    Archive::resolve(url, digest, &Keys::compiled(), fetch_bytes, || {
+        BrowserRuntime::time_since_epoch().as_secs()
+    })
+    .await
 }
 
-async fn cached_snapshot(digest: &str) -> Option<Snapshot> {
+async fn cached_snapshot(archive: &Archive) -> Option<Snapshot> {
+    let digest = &archive.digest;
     if let Ok(cached) = JsFuture::from(load_bootstrap(digest)).await {
         if let Ok(bytes) = cached.dyn_into::<js_sys::Uint8Array>() {
             if bytes.length() as usize <= MAX_DOWNLOAD_BYTES {
-                if let Ok(mut snapshot) = verify_snapshot(&bytes.to_vec(), digest).await {
+                if let Ok(mut snapshot) = archive.verify(&bytes.to_vec()).await {
                     snapshot.receipt.from_cache = true;
                     snapshot.receipt.source = "published-cache".into();
                     return Some(snapshot);
@@ -113,7 +117,13 @@ async fn cached_snapshot(digest: &str) -> Option<Snapshot> {
     None
 }
 
-async fn download_snapshot(url: &str, digest: &str) -> Result<Snapshot, String> {
+async fn download_snapshot(archive: &Archive) -> Result<Snapshot, String> {
+    let (snapshot, bytes) = archive.download(fetch_bytes).await?;
+    let _ = JsFuture::from(save_bootstrap(&archive.digest, &bytes)).await;
+    Ok(snapshot)
+}
+
+async fn fetch_bytes(url: &str, limit: usize) -> Result<Vec<u8>, String> {
     let abort = AbortFetch(web_sys::AbortController::new().map_err(|_| "fetch abort controller")?);
     let options = web_sys::RequestInit::new();
     options.set_signal(Some(&abort.0.signal()));
@@ -124,8 +134,7 @@ async fn download_snapshot(url: &str, digest: &str) -> Result<Snapshot, String> 
     options.set_referrer_policy(web_sys::ReferrerPolicy::NoReferrer);
     let request =
         web_sys::Request::new_with_str_and_init(url, &options).map_err(|_| "snapshot request")?;
-    let started = web_time::Instant::now();
-    let work = Box::pin(async {
+    let work = Box::pin(async move {
         let global = js_sys::global();
         let fetch = js_sys::Reflect::get(&global, &"fetch".into())
             .map_err(|_| "snapshot fetch unavailable")?
@@ -150,7 +159,7 @@ async fn download_snapshot(url: &str, digest: &str) -> Result<Snapshot, String> 
             .map_err(|_| "snapshot headers")?
         {
             let size: usize = length.parse().map_err(|_| "snapshot Content-Length")?;
-            if size > MAX_DOWNLOAD_BYTES {
+            if size > limit {
                 return Err("snapshot download size limit".into());
             }
         }
@@ -176,7 +185,7 @@ async fn download_snapshot(url: &str, digest: &str) -> Result<Snapshot, String> 
                 .map_err(|_| "snapshot stream chunk")?
                 .dyn_into::<js_sys::Uint8Array>()
                 .map_err(|_| "snapshot stream bytes")?;
-            if bytes.len() + chunk.length() as usize > MAX_DOWNLOAD_BYTES {
+            if chunk.length() as usize > limit - bytes.len() {
                 return Err("snapshot download size limit".into());
             }
             bytes.extend(chunk.to_vec());
@@ -184,17 +193,10 @@ async fn download_snapshot(url: &str, digest: &str) -> Result<Snapshot, String> 
         reader.release_lock();
         Ok(bytes)
     });
-    let bytes = match select(work, BrowserRuntime::timer(Duration::from_secs(45))).await {
-        Either::Left((result, _)) => result?,
-        Either::Right(_) => return Err("snapshot download deadline".into()),
-    };
-    let download_ms = started.elapsed().as_millis();
-    drop(abort);
-    let mut snapshot = verify_snapshot(&bytes, digest).await?;
-    snapshot.receipt.download_ms = download_ms;
-    snapshot.receipt.source = "download".into();
-    let _ = JsFuture::from(save_bootstrap(digest, &bytes)).await;
-    Ok(snapshot)
+    match select(work, BrowserRuntime::timer(Duration::from_secs(45))).await {
+        Either::Left((result, _)) => result,
+        Either::Right(_) => Err("snapshot download deadline".into()),
+    }
 }
 
 #[derive(serde::Serialize)]

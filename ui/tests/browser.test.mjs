@@ -835,6 +835,22 @@ test('persisted network configuration is revalidated, including transport policy
   ]) assert.throws(() => ui.validateNetworkConfiguration({ ...good, ...bad }));
 });
 
+test('signed snapshot config round-trips without a pin and rejects ambiguous sources', () => {
+  const url = 'https://pages.example.test/project/app/snapshots/latest.json';
+  const signed = { snapshot_url: url, transports: ['raw'] };
+  const { config, publicValue } = ui.validateNetworkConfiguration(signed);
+  assert.equal(config.snapshot_sha256, '');
+  assert.deepEqual(publicValue, signed);
+  assert.deepEqual(ui.validateNetworkConfiguration(publicValue).config, config);
+  for (const pin of [null, '', 'a'.repeat(64)]) {
+    assert.throws(() => ui.validateNetworkConfiguration({ ...signed, snapshot_sha256: pin }));
+  }
+  for (const bad of [url.replace('latest.json', 'archive.tar.gz'), url + '?', url + '#', url + '?v=1',
+    url.replace('https:', 'http:'), url.replace('pages.', 'user@pages.'), url.replace('pages.', '@pages.')]) {
+    assert.throws(() => ui.validateNetworkConfiguration({ ...signed, snapshot_url: bad }));
+  }
+});
+
 test('raw transport accepts a snapshot only and rejects a forwarder or capability', () => {
   const snapshot = 'https://peers.example.test/current.tar.gz';
   const sha = 'a'.repeat(64);

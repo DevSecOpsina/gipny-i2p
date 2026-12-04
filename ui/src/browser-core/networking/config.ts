@@ -83,12 +83,17 @@ export function validateNetworkConfiguration(value: unknown): NetworkConfigurati
   const raw = value as Record<string, unknown>;
   const order = carrierOrder(raw);
   const ordered = raw.transports !== undefined;
-  if (typeof raw.snapshot_url !== 'string' || raw.snapshot_url.length > 4096 || typeof raw.snapshot_sha256 !== 'string') throw new Error('Invalid browser network configuration');
-  const config: RouterConfig = { snapshot_url: raw.snapshot_url, snapshot_sha256: raw.snapshot_sha256,
+  if (typeof raw.snapshot_url !== 'string' || raw.snapshot_url.length > 4096
+    || !/^https?:\/\/[^/@?#]+(?:[/?#]|$)/i.test(raw.snapshot_url) || /[\\\s?#]/.test(raw.snapshot_url)) throw new Error('Invalid snapshot URL');
+  const snapshot = new URL(raw.snapshot_url);
+  const signed = snapshot.pathname.endsWith('/latest.json');
+  if (snapshot.protocol !== 'https:' && !(snapshot.protocol === 'http:' && !signed && loopback(snapshot))) throw new Error('Invalid snapshot URL');
+  const digest = raw.snapshot_sha256 ?? '';
+  if (typeof digest !== 'string' || (signed ? 'snapshot_sha256' in raw : !/^[0-9a-f]{64}$/i.test(digest))) throw new Error('Invalid network configuration digest');
+  // The existing WASM prewarm ABI takes two strings. An empty internal digest
+  // selects the signed manifest and is omitted from the public config cache.
+  const config: RouterConfig = { snapshot_url: raw.snapshot_url, snapshot_sha256: digest,
     ...(ordered ? { transports: order } : { transport: order[0]! }) };
-  const snapshot = new URL(config.snapshot_url);
-  if ((snapshot.protocol !== 'https:' && !(snapshot.protocol === 'http:' && loopback(snapshot))) || snapshot.username || snapshot.password || snapshot.hash) throw new Error('Invalid snapshot URL');
-  if (!/^[0-9a-f]{64}$/i.test(config.snapshot_sha256)) throw new Error('Invalid network configuration digest');
 
   if (raw.webrtc_peers !== undefined || (!ordered && order.includes('webrtc-direct'))) {
     if (!order.includes('webrtc-direct')) throw new Error('WebRTC peers require direct WebRTC transport');
@@ -110,6 +115,7 @@ export function validateNetworkConfiguration(value: unknown): NetworkConfigurati
   const forwardedRtc = configuredCarriers(config).some(carrier => carrier.transport === 'webrtc');
   const rtc = forwardedRtc || config.webrtc_peers ? rtcSettings(raw, forwardedRtc ? 'relay' : 'all') : null;
   const publicValue: Record<string, unknown> = { ...config };
+  if (signed) delete publicValue.snapshot_sha256;
   if (rtc) {
     publicValue.rtc_ice_policy = rtc.iceTransportPolicy;
     publicValue.rtc_ice_servers = rtc.iceServers;
