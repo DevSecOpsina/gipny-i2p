@@ -58,12 +58,28 @@ page.on('pageerror', error => log('pageerror', String(error.message).slice(0, 16
 
 try {
   await page.goto(`${base}/browser.html`);
-  await page.waitForSelector('#create-name', { timeout: 60_000 });
+  // First launch may show the language setup and the profile list before the creation form.
+  for (let i = 0; i < 8 && !(await page.locator('#create-name').count()); i++) {
+    await page.waitForTimeout(1500);
+    for (const selector of ['.setup-continue', '.language-setup .btn:not(.btn-ghost)', '.profile-create', 'button:has-text("Создать")', 'button:has-text("Create")', 'button:has-text("Continue")', 'button:has-text("Продолжить")']) {
+      const button = page.locator(selector).first();
+      if (await button.count() && await button.isVisible().catch(() => false)) { await button.click().catch(() => {}); break; }
+    }
+  }
+  await page.waitForSelector('#create-name', { timeout: 30_000 }).catch(async error => {
+    await page.screenshot({ path: process.env.GIPNY_LIVE_SHOT ?? 'live-tor-start.png' });
+    log('start screen text:', (await page.locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 200));
+    throw error;
+  });
   await page.locator('#create-name').fill('LiveTor');
   const next = () => page.locator('.auth-actions .btn:not(.btn-ghost)').first().click();
   await next();
   await page.locator('#create-password').fill('live-tor-test-password');
   await page.locator('#create-confirm').fill('live-tor-test-password');
+  await next();
+  // Step 3: quick unlock. The PIN is the default method in the browser.
+  await page.locator('#create-pin').fill('135790');
+  await page.locator('#create-pin-confirm').fill('135790');
   await next();
   for (let i = 0; i < 6 && !(await page.locator('.boot-card, .main').count()); i++) {
     await page.waitForTimeout(1000);
@@ -77,10 +93,11 @@ try {
     const state = await page.evaluate(() => {
       const steps = [...document.querySelectorAll('.boot-steps li')].map(li => `${li.className.replace(/boot-step\s*/, '') || '-'}:${(li.textContent || '').trim().slice(0, 40)}`);
       return { steps, network: document.querySelector('.boot-network:not(.hidden)')?.textContent?.trim().slice(0, 90) ?? '',
-        progress: document.querySelector('.boot-progress-text')?.textContent ?? '', main: !!document.querySelector('.main') };
+        progress: document.querySelector('.boot-progress-text')?.textContent ?? '', main: !!document.querySelector('.main'),
+        screen: document.body.innerText.replace(/\s+/g, ' ').slice(160, 900) };
     }).catch(() => null);
     if (state) {
-      const line = JSON.stringify({ steps: state.steps, network: state.network, progress: state.progress });
+      const line = JSON.stringify({ steps: state.steps, network: state.network, progress: state.progress, ...(state.steps.length ? {} : { screen: state.screen }) });
       if (line !== last) { log(line); last = line; }
       if (state.main) { ready = true; break; }
     }
