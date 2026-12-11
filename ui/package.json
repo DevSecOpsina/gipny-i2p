@@ -12,9 +12,9 @@
     "test": "node tests/localization.test.mjs && node tests/keyboard.test.mjs && node tests/browser.test.mjs && node tests/startup.test.mjs && node --test tests/parser-compat.test.mjs && node tests/webview-compat.test.mjs && node tests/browser-compat.test.mjs && node tests/boot.test.mjs && node tests/contacts.test.mjs && node tests/message-controls.test.mjs && node tests/sidebar-muted.test.mjs && node tests/bugtracker.test.mjs && node --test tests/voice-disguise.test.mjs && node tests/profile-state.test.mjs && node tests/translation.test.mjs && node tests/nav.test.mjs && node tests/image-viewer-dom.test.mjs"
   },
   "dependencies": {
-    "@noble/hashes": "2.4.0",
-    "@tauri-apps/api": "^2.12.5",
-    "@tauri-apps/plugin-dialog": "^2.8.4",
+    "@noble/hashes": "2.5.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-notification": "^2.8.1",
     "jsqr": "^1.4.0"
   },
@@ -22,8 +22,8 @@
     "acorn": "^8.19.0",
     "acorn-walk": "^8.3.5",
     "happy-dom": "^21.0.4",
-    "playwright": "^1.65.1",
+    "playwright": "^1.65.2",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8"
+    "vite": "^8.4.2"
   }
 }
